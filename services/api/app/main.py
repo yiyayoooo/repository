@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from . import tutor_engine
-from . import mailer, ratelimit, review, voice
+from . import mailer, ratelimit, realtime, review, voice
 from .database import insert_returning_id
 from .db import (
     award_bonuses,
@@ -172,19 +172,21 @@ def get_token(authorization: str = Header(default="")) -> str:
 def get_user(token: str = Depends(get_token)) -> dict:
     with get_db() as conn:
         row = conn.execute(
-            "SELECT u.* FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token = ?", (token,)
+            "SELECT u.*, t.expires_at AS token_expires_at"
+            " FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token = ?",
+            (token,),
         ).fetchone()
-    if not row:
+    if not row or row["token_expires_at"] < now_iso():
         raise HTTPException(status_code=401, detail="invalid token")
     return dict(row)
 
 
-def issue_token(conn, user_id: int) -> str:
+def issue_token(conn, user_id: int, ttl: timedelta = timedelta(days=30)) -> str:
     token = secrets.token_urlsafe(24)
     now = datetime.now(timezone.utc)
     conn.execute(
         "INSERT INTO tokens (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-        (token, user_id, now.isoformat(), (now + timedelta(days=30)).isoformat()),
+        (token, user_id, now.isoformat(), (now + ttl).isoformat()),
     )
     return token
 
@@ -589,6 +591,27 @@ def voice_tts(body: SpeechIn, user=Depends(get_user)) -> dict:
         "latency_ms": int((time.perf_counter() - started) * 1000),
         "source": "provider",
     }
+
+
+@app.get("/api/realtime/status")
+def realtime_status(user=Depends(get_user)) -> dict:
+    return realtime.status()
+
+
+@app.post("/api/realtime/token")
+def realtime_token(user=Depends(get_user)) -> dict:
+    if not realtime.configured():
+        raise HTTPException(status_code=503, detail="livekit not configured")
+    result = realtime.create_token(user)
+    now = datetime.now(timezone.utc)
+    with get_db() as conn:
+        result["api_token"] = issue_token(
+            conn, user["id"], timedelta(seconds=realtime.API_TOKEN_TTL_SECONDS)
+        )
+    result["api_token_expires_at"] = (
+        now + timedelta(seconds=realtime.API_TOKEN_TTL_SECONDS)
+    ).isoformat()
+    return result
 
 
 @app.get("/api/plans")
