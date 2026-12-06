@@ -48,7 +48,7 @@ Supabase 的直连域名 `db.<ref>.supabase.co` 只解析 IPv6，容器或 CI �
 export DATABASE_URL='postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/yiyayo?sslmode=require'
 ```
 
-先在控制台或 psql 里建 `yiyayo`（演示）与 `yiyayo_test`（测试）两个库，应用启动时会自动建表并灌入 12 节课。
+先在控制台或 psql 里建 `yiyayo`（演示）与 `yiyayo_test`（测试）两个库，应用启动时会自动建表并灌入 24 节课。
 
 从本地 SQLite 迁移到空库（脚本会建表、复制数据并重置序列）：
 
@@ -85,7 +85,7 @@ Compose 内置 Postgres 17、API 健康检查、管理员种子账号。
 | 账号 | 邮箱注册/登录、游客模式、游客绑定、邮箱验证、忘记/重置密码、改密、退出其他设备 |
 | 风控 | 登录/验证接口内存滑动窗口限流；30 天不透明 token |
 | 定级 | 5 题测试，输出 CEFR 与推荐轨道 |
-| 课程 | 4 条轨道 × 3 节，共 12 节；后台可增删改、草稿/发布 |
+| 课程 | 4 条轨道 × 6 节，共 24 节；后台可增删改、草稿/发布 |
 | 学习 | 选择 / 填空 / 排序 / 复述，服务端判分 |
 | 每日循环 | 3 个每日任务、XP 奖励、连续天数、每周冻结卡、周榜 |
 | 模考 | 按轨道组 8 题、15 分钟、交卷判分、逐题解析 |

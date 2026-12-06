@@ -1,9 +1,22 @@
+import json
 import uuid
+from collections import Counter
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.db import init_db
 from app.main import app
+from app.seed_data import LESSONS
+
+CEFR_ORDER = {"A1": 0, "A2": 1, "B1": 2, "B2": 3, "C1": 4, "C2": 5}
+ACTIVITY_FIELDS = {
+    "choice": {"prompt", "options", "answer", "explain"},
+    "fill": {"prompt", "answer", "explain"},
+    "order": {"prompt", "items", "answer", "explain"},
+    "retell": {"prompt", "keywords", "min_hits", "explain"},
+}
+TRACK_COUNTS = {"kaoyan": 6, "workplace": 6, "travel": 6, "daily": 6}
 
 
 @pytest.fixture(scope="module")
@@ -71,6 +84,54 @@ def test_guest_upgrade(client):
     assert upgraded.status_code == 200
     assert upgraded.json()["user"]["email"] == email
     assert upgraded.json()["user"]["is_guest"] is False
+
+
+def test_seed_lessons_cover_24():
+    assert len(LESSONS) == 24
+
+    ids = [lesson["id"] for lesson in LESSONS]
+    assert len(ids) == len(set(ids))
+
+    counts = Counter(lesson["track"] for lesson in LESSONS)
+    assert counts == TRACK_COUNTS
+
+    seen_types = set()
+    for lesson in LESSONS:
+        assert 3 <= len(lesson["activities"]) <= 4, lesson["id"]
+        json.loads(json.dumps(lesson["activities"], ensure_ascii=False))
+        for activity in lesson["activities"]:
+            kind = activity["type"]
+            assert kind in ACTIVITY_FIELDS, lesson["id"]
+            assert ACTIVITY_FIELDS[kind] <= set(activity), lesson["id"]
+            seen_types.add(kind)
+            if kind == "choice":
+                assert isinstance(activity["answer"], int)
+                assert 0 <= activity["answer"] < len(activity["options"])
+            elif kind == "fill":
+                assert activity["answer"] and all(isinstance(item, str) for item in activity["answer"])
+            elif kind == "order":
+                assert activity["answer"] == activity["items"]
+            elif kind == "retell":
+                assert 0 < activity["min_hits"] <= len(activity["keywords"])
+    assert seen_types == set(ACTIVITY_FIELDS)
+
+    for track in TRACK_COUNTS:
+        ordered = sorted((l for l in LESSONS if l["track"] == track), key=lambda l: l["sort"])
+        assert [l["sort"] for l in ordered] == [1, 2, 3, 4, 5, 6]
+        levels = [CEFR_ORDER[l["cefr"]] for l in ordered]
+        assert levels == sorted(levels)
+        assert levels[0] == CEFR_ORDER["A2"]
+        assert levels[-1] == CEFR_ORDER["B2"]
+
+
+def test_empty_db_seeds_24_lessons_idempotently(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'fresh.db'}")
+    init_db()
+    init_db()
+
+    lessons = client.get("/api/catalog/lessons").json()["lessons"]
+    assert len(lessons) == 24
+    assert Counter(lesson["track"] for lesson in lessons) == TRACK_COUNTS
 
 
 def test_lesson_grading(client):

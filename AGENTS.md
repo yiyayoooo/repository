@@ -35,7 +35,7 @@ cd apps/web && npm run build
 - `services/api/app/voice.py`：OpenAI 兼容 ASR/TTS；ASR 默认 Groq `whisper-large-v3-turbo`（`GROQ_API_KEY`），未配置/失败返回 `None`，前端退回浏览器语音。
 - `services/voice-local/server.py`：本地语音服务，faster-whisper + edge-tts，暴露 OpenAI 兼容接口。
 - `services/api/app/mailer.py`：演示返回 token；生产替换 SMTP。
-- `services/api/app/seed_data.py`：12 节课，课程是数据。
+- `services/api/app/seed_data.py`：24 节课，课程是数据。
 - `apps/web/lib/api.ts`：主 API 客户端；`auth-api.ts`、`content-api.ts` 分别管账号与课程后台。
 - `apps/web/app/*/page.tsx`：App Router 页面，全部 client component。
 - `apps/web/app/admin/content/page.tsx`：课程编辑器，活动用 JSON 数组。
