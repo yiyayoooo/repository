@@ -2,7 +2,7 @@
 
 成人英语学习产品：考研英语二 / 职场 / 旅游 / 日常四条轨道，AI 语音陪练，订阅制（Free / Plus / Pro）。
 
-当前是 **v1.0 Web 演示版**：账号硬化（邮箱验证、找回密码、会话管理）、PostgreSQL、课程内容后台、LLM 陪练适配器都已接入；语音仍用浏览器 Web Speech API。
+当前是 **v1.1 Web 演示版**：在 v1.0 的账号硬化、PostgreSQL、内容后台、LLM 陪练之上，新增服务端 ASR/TTS 适配器与 `/voice` 语音对话 POC，按 ASR / 对话 / TTS 分段记录延迟。
 
 产品与架构规格在独立仓库 [`yiyayoooo/spec`](https://github.com/yiyayoooo/spec)，通过 git submodule 引用。
 
@@ -70,6 +70,7 @@ Compose 内置 Postgres 17、API 健康检查、管理员种子账号。
 | AI 陪练 | 3 个角色；配置 LLM 时走 OpenAI 兼容接口，失败自动降级脚本 |
 | 订阅 | Free / Plus / Pro，演示环境不扣费 |
 | 后台 | 运营看板 + 课程内容管理（`/admin`、`/admin/content`） |
+| 语音 POC | `/voice`：录音 → 服务端 ASR → 陪练 → 服务端 TTS，分段延迟；未配置时用浏览器语音 |
 
 ## API
 
@@ -91,6 +92,9 @@ POST /api/lessons/{id}/answer       {activity_index, answer}
 POST /api/lessons/{id}/complete     {score}
 POST /api/tutor/sessions            {persona}
 POST /api/tutor/turn                {text, persona, stage} → source: llm|script
+GET  /api/voice/status               ASR / TTS 配置状态
+POST /api/voice/transcribe          {audio_base64, mime, language?}
+POST /api/voice/tts                 {text} → {audio_base64, mime, latency_ms}
 GET  /api/growth/today
 GET  /api/growth/leaderboard
 POST /api/exams                     {track, count?}
@@ -114,6 +118,8 @@ POST /api/admin/lessons/{id}/publish {published}
 | `YIYAYO_SEED_ADMIN` | 启动时创建/升级管理员账号 |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | 管理员种子凭据 |
 | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | OpenAI 兼容 LLM；留空走脚本 |
+| `VOICE_ASR_URL` / `VOICE_ASR_KEY` / `VOICE_ASR_MODEL` | OpenAI 兼容转写；留空用浏览器识别 |
+| `VOICE_TTS_URL` / `VOICE_TTS_KEY` / `VOICE_TTS_MODEL` / `VOICE_TTS_VOICE` | OpenAI 兼容语音合成；留空用浏览器朗读 |
 
 ## 测试
 
@@ -126,13 +132,14 @@ python -m pytest tests -q
 DATABASE_URL=postgresql://yiyayo:yiyayo@127.0.0.1:5432/yiyayo_test python -m pytest tests -q
 ```
 
-覆盖：健康检查、注册/登录/重复邮箱、游客升级、验证/重置/改密/会话、限流、四类判分、结算与每日任务、模考、周榜、课程后台、LLM 成功与降级。
+覆盖：健康检查、注册/登录/重复邮箱、游客升级、验证/重置/改密/会话、限流、四类判分、结算与每日任务、模考、周榜、课程后台、LLM 成功与降级、语音 ASR/TTS 成功与降级。
 
 ## 演示边界
 
 - 邮件未接 SMTP：演示环境直接返回 token；生产替换 `mailer.py`。
 - 限流为单实例内存；多副本需换 Redis。
 - LLM 默认未配置；配置后仍保留脚本降级。
+- 服务端语音默认未配置；`/voice` 自动退回浏览器识别与朗读，LiveKit 实时流尚未接入。
 - 语音走浏览器 Web Speech API（Chrome/Edge），App 内计划接 LiveKit + 自建 ASR/TTS。
 - 支付为模拟切换，未接微信/支付宝/IAP/Stripe。
 - Docker Compose 已提供，当前沙箱无 Docker 权限，未实跑。

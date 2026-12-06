@@ -32,11 +32,13 @@ cd apps/web && npm run build
 - `services/api/app/db.py`：schema、迁移、每日活动、连续天数；DDL 按 dialect 生成。
 - `services/api/app/ratelimit.py`：单实例内存滑动窗口，`allow(key, limit, window)`。
 - `services/api/app/llm.py`：OpenAI 兼容陪练，未配置/失败返回 `None`，路由降级脚本。
+- `services/api/app/voice.py`：OpenAI 兼容 ASR/TTS，未配置/失败返回 `None`，前端退回浏览器语音。
 - `services/api/app/mailer.py`：演示返回 token；生产替换 SMTP。
 - `services/api/app/seed_data.py`：12 节课，课程是数据。
 - `apps/web/lib/api.ts`：主 API 客户端；`auth-api.ts`、`content-api.ts` 分别管账号与课程后台。
 - `apps/web/app/*/page.tsx`：App Router 页面，全部 client component。
 - `apps/web/app/admin/content/page.tsx`：课程编辑器，活动用 JSON 数组。
+- `apps/web/app/voice/page.tsx`：语音 POC，录音 / 识别 / 对话 / 朗读与分段延迟；`lib/voice-api.ts` 是客户端。
 
 ## 约定
 
@@ -53,4 +55,5 @@ cd apps/web && npm run build
 - 管理员种子：`YIYAYO_SEED_ADMIN=1`，默认 `admin@yiyayo.app / admin12345`。
 - 迁移：`python scripts/migrate_sqlite_to_pg.py --source ... --target postgresql://...`，会重置序列。
 - 限流是进程内内存，多副本不共享。
+- 语音服务端变量：`VOICE_ASR_*`、`VOICE_TTS_*`；留空时 `/voice` 用浏览器 Web Speech。
 - Docker Compose 已提供，但当前沙箱无 Docker 权限，未验证。

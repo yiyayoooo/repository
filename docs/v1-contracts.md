@@ -56,3 +56,17 @@ Activity types: `choice {prompt, options[], answer: number, explain}`,
 ## Health
 
 `GET /api/health` gains `db: "sqlite" | "postgresql"`.
+
+## Voice (v1.1)
+
+`GET /api/voice/status` → `{asr: {configured, model}, tts: {configured, model, voice}}`.
+
+`POST /api/voice/transcribe` body `{audio_base64, mime?, language?}` →
+`{text, latency_ms, source: "provider"}`. `503` when `VOICE_ASR_URL/KEY` is unset,
+`502` when the provider fails, `400` for invalid base64 or audio over 8 MB.
+
+`POST /api/voice/tts` body `{text}` (max 400 chars) →
+`{audio_base64, mime, latency_ms, source: "provider"}`. `503` when unset, `502` on failure.
+
+Both endpoints require a bearer token. Client falls back to browser Web Speech when
+the corresponding provider is not configured.

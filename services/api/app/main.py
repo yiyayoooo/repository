@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from . import tutor_engine
-from . import mailer, ratelimit
+from . import mailer, ratelimit, voice
 from .database import insert_returning_id
 from .db import (
     award_bonuses,
@@ -110,6 +110,16 @@ class TutorTurnIn(BaseModel):
     text: str
     persona: str = "sam"
     stage: int = 0
+
+
+class VoiceIn(BaseModel):
+    audio_base64: str
+    mime: str = "audio/webm"
+    language: str | None = None
+
+
+class SpeechIn(BaseModel):
+    text: str
 
 
 class SubscribeIn(BaseModel):
@@ -235,7 +245,7 @@ def health() -> dict:
     return {
         "ok": db != "down",
         "service": "yiyayo-api",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "db": db,
         "time": datetime.now(timezone.utc).isoformat(),
     }
@@ -501,6 +511,49 @@ def tutor_turn(body: TutorTurnIn, user=Depends(get_user)) -> dict:
         result["source"] = "script"
     result["today"] = {"tasks": daily_tasks(activity), "xp": activity["xp"]}
     return result
+
+
+@app.get("/api/voice/status")
+def voice_status(user=Depends(get_user)) -> dict:
+    return voice.status()
+
+
+@app.post("/api/voice/transcribe")
+def voice_transcribe(body: VoiceIn, user=Depends(get_user)) -> dict:
+    if voice.asr_config() is None:
+        raise HTTPException(status_code=503, detail="asr not configured")
+    try:
+        audio = voice.decode_audio(body.audio_base64)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    started = time.perf_counter()
+    result = voice.transcribe(audio, body.mime, body.language)
+    if result is None:
+        raise HTTPException(status_code=502, detail="asr provider failed")
+    result["latency_ms"] = int((time.perf_counter() - started) * 1000)
+    result["source"] = "provider"
+    return result
+
+
+@app.post("/api/voice/tts")
+def voice_tts(body: SpeechIn, user=Depends(get_user)) -> dict:
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="text required")
+    if len(text) > voice.MAX_TEXT_CHARS:
+        raise HTTPException(status_code=400, detail="text too long")
+    if voice.tts_config() is None:
+        raise HTTPException(status_code=503, detail="tts not configured")
+    started = time.perf_counter()
+    result = voice.speak(text)
+    if result is None:
+        raise HTTPException(status_code=502, detail="tts provider failed")
+    return {
+        "audio_base64": voice.encode_audio(result["audio"]),
+        "mime": result["mime"],
+        "latency_ms": int((time.perf_counter() - started) * 1000),
+        "source": "provider",
+    }
 
 
 @app.get("/api/plans")
