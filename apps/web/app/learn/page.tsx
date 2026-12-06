@@ -14,27 +14,35 @@ export default function LearnPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
     const track = new URLSearchParams(window.location.search).get("track");
     if (track) setActive(track);
-    Promise.all([ensureUser(), api.tracks(), api.lessons(), api.me(), api.growthToday()])
-      .then(([u, t, l, m, g]) => {
-        setUser(u);
-        setTracks(t.tracks);
-        setLessons(l.lessons);
-        setCompleted(new Set(m.attempts.map((a) => a.lesson_id)));
-        setGrowth(g);
-      })
+    (async () => {
+      const u = await ensureUser();
+      const [t, l, m, g] = await Promise.all([api.tracks(), api.lessons(), api.me(), api.growthToday()]);
+      if (!active) return;
+      setUser(u);
+      setTracks(t.tracks);
+      setLessons(l.lessons);
+      setCompleted(new Set(m.attempts.map((a) => a.lesson_id)));
+      setGrowth(g);
+    })()
       .catch(() => undefined)
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const visible = useMemo(() => lessons.filter((l) => l.track === active), [lessons, active]);
   const track = tracks.find((t) => t.id === active);
 
-  if (loading) return <div className="pt-20 text-center text-[var(--muted)]">加载中…</div>;
+  if (loading) return <div data-testid="learn-loading" className="pt-20 text-center text-[var(--muted)]">加载中…</div>;
 
   return (
-    <div className="space-y-8 pt-4">
+    <div data-testid="learn-page" className="space-y-8 pt-4">
       <section className="grid gap-4 md:grid-cols-3">
         <div className="card p-5">
           <div className="text-sm text-[var(--muted)]">今天的学习</div>
@@ -124,6 +132,7 @@ export default function LearnPage() {
             <Link
               key={lesson.id}
               href={`/learn/${lesson.id}`}
+              data-testid={`lesson-card-${lesson.id}`}
               className="card group p-5 transition hover:-translate-y-0.5"
             >
               <div className="flex items-start justify-between gap-3">

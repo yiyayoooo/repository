@@ -21,6 +21,7 @@ cd apps/web && npm install && npm run dev   # 12000
 cd services/api && python -m pytest tests -q
 DATABASE_URL=postgresql://yiyayo:yiyayo@127.0.0.1:5432/yiyayo_test python -m pytest tests -q
 cd apps/web && npm run build
+cd apps/web && npm run e2e        # Playwright；临时 SQLite，不碰真实数据
 ```
 
 新增列必须同时改 `SCHEMA` 和 `MIGRATIONS`，两种 dialect 都要跑测试。
@@ -40,6 +41,7 @@ cd apps/web && npm run build
 - `apps/web/app/*/page.tsx`：App Router 页面，全部 client component。
 - `apps/web/app/admin/content/page.tsx`：课程编辑器，活动用 JSON 数组。
 - `apps/web/app/voice/page.tsx`：语音 POC，录音 / 识别 / 对话 / 朗读与分段延迟；`lib/voice-api.ts` 是客户端。
+- `apps/web/e2e/`：Playwright 关键链路（游客学习、账号、语音回退）；`playwright.config.ts` 同时启动 API 与 Web。
 
 ## 约定
 

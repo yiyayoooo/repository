@@ -112,6 +112,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
+let guestPromise: Promise<User> | null = null;
+
 async function guestLogin(): Promise<User> {
   const data = await request<{ token: string; user: User }>("/api/auth/guest", {
     method: "POST",
@@ -131,7 +133,12 @@ export async function ensureUser(): Promise<User> {
       clearToken();
     }
   }
-  return guestLogin();
+  if (!guestPromise) {
+    guestPromise = guestLogin().finally(() => {
+      guestPromise = null;
+    });
+  }
+  return guestPromise;
 }
 
 export const api = {

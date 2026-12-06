@@ -106,13 +106,13 @@ export default function LessonPage() {
   if (finished) {
     return (
       <div className="mx-auto max-w-xl pt-10">
-        <div className="card p-8 text-center">
+        <div data-testid="lesson-complete" className="card p-8 text-center">
           <div className="text-sm text-[var(--muted)]">课时完成</div>
-          <div className="font-display mt-2 text-6xl font-bold text-[var(--green)]">{finished.score}</div>
+          <div data-testid="lesson-score" className="font-display mt-2 text-6xl font-bold text-[var(--green)]">{finished.score}</div>
           <div className="mt-2 text-sm text-[var(--muted)]">综合得分</div>
           <div className="mt-6 flex justify-center gap-3">
-            <span className="chip">+{finished.xp} XP</span>
-            <span className="chip">🔥 {finished.streak} 天</span>
+            <span data-testid="xp-earned" className="chip">+{finished.xp} XP</span>
+            <span data-testid="streak-earned" className="chip">🔥 {finished.streak} 天</span>
           </div>
           <div className="mt-8 flex flex-col gap-3">
             <Link href="/learn" className="btn btn-primary">
@@ -149,13 +149,14 @@ export default function LessonPage() {
       </div>
 
       <div className="card mt-4 p-7">
-        <h1 className="font-display text-2xl font-bold leading-snug">{activity.prompt}</h1>
+        <h1 data-testid="activity-prompt" className="font-display text-2xl font-bold leading-snug">{activity.prompt}</h1>
 
         {activity.type === "choice" && (
           <div className="mt-6 space-y-3">
             {activity.options?.map((option, i) => (
               <button
                 key={option}
+                data-testid={`choice-option-${i}`}
                 onClick={() => !feedback && setChoice(i)}
                 disabled={!!feedback}
                 className={`w-full rounded-xl border px-4 py-3 text-left transition ${
@@ -174,6 +175,7 @@ export default function LessonPage() {
         {activity.type === "fill" && (
           <input
             value={fill}
+            data-testid="fill-input"
             onChange={(e) => setFill(e.target.value)}
             disabled={!!feedback}
             placeholder="输入答案"
@@ -200,7 +202,7 @@ export default function LessonPage() {
                 </div>
               )}
             </div>
-            <div className="flex flex-col gap-2">
+            <div data-testid="order-pool" className="flex flex-col gap-2">
               {activity.items
                 ?.filter((item) => !order.includes(item))
                 .map((item) => (
@@ -229,6 +231,7 @@ export default function LessonPage() {
             )}
           <textarea
             value={retell}
+            data-testid="retell-input"
             onChange={(e) => setRetell(e.target.value)}
             disabled={!!feedback}
             rows={4}
@@ -240,6 +243,7 @@ export default function LessonPage() {
 
         {feedback && (
           <div
+            data-testid="answer-feedback"
             className={`mt-6 rounded-xl border p-4 ${
               feedback.correct
                 ? "border-[var(--green)]/30 bg-[var(--green)]/5"
@@ -261,11 +265,21 @@ export default function LessonPage() {
 
         <div className="mt-6 flex gap-3">
           {!feedback ? (
-            <button onClick={check} disabled={!canCheck || busy} className="btn btn-primary flex-1 disabled:opacity-40">
+            <button
+              onClick={check}
+              disabled={!canCheck || busy}
+              data-testid="check-answer"
+              className="btn btn-primary flex-1 disabled:opacity-40"
+            >
               {busy ? "判分中…" : "检查"}
             </button>
           ) : (
-            <button onClick={next} disabled={busy} className="btn btn-accent flex-1 disabled:opacity-40">
+            <button
+              onClick={next}
+              disabled={busy}
+              data-testid="next-activity"
+              className="btn btn-accent flex-1 disabled:opacity-40"
+            >
               {index + 1 === lesson.activities.length ? (busy ? "结算中…" : "完成课时") : "下一题"}
             </button>
           )}
