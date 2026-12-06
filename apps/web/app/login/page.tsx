@@ -195,6 +195,13 @@ export default function LoginPage() {
                 type="password"
                 className="w-full rounded-xl border border-[var(--line)] bg-white px-4 py-3 text-sm outline-none focus:border-[var(--ink)]"
               />
+              {mode === "login" && (
+                <div className="flex justify-end">
+                  <Link href="/reset" className="text-xs text-[var(--muted)] underline-offset-4 hover:underline">
+                    忘记密码？
+                  </Link>
+                </div>
+              )}
             </div>
             <button onClick={submit} disabled={busy} className="btn btn-accent mt-5 w-full disabled:opacity-50">
               {busy ? "处理中…" : mode === "register" ? "创建账号" : "登录"}

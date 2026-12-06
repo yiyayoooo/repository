@@ -6,40 +6,51 @@ YiYaYo 成人英语学习产品。前端中文界面，英文学习内容。
 
 ```bash
 cd services/api && pip install -r requirements.txt
-python -m uvicorn app.main:app --host 127.0.0.1 --port 12001
+DATABASE_URL=postgresql://yiyayo:yiyayo@127.0.0.1:5432/yiyayo \
+  YIYAYO_SEED_ADMIN=1 YIYAYO_EXPOSE_TOKENS=1 \
+  python -m uvicorn app.main:app --host 127.0.0.1 --port 12001
 
 cd apps/web && npm install && npm run dev   # 12000
 ```
 
-`./scripts/dev.sh` 同时起两个服务。前端用 Next rewrite 把 `/api/*` 代理到 12001，公开端口只需要 12000。
+`./scripts/dev.sh` 同时起两个服务。不设 `DATABASE_URL` 时用 SQLite，演示环境用本地 Postgres。
 
 ## 测试与构建
 
 ```bash
-cd services/api && pip install -r requirements-dev.txt && python -m pytest tests -q
+cd services/api && python -m pytest tests -q
+DATABASE_URL=postgresql://yiyayo:yiyayo@127.0.0.1:5432/yiyayo_test python -m pytest tests -q
 cd apps/web && npm run build
 ```
 
+新增列必须同时改 `SCHEMA` 和 `MIGRATIONS`，两种 dialect 都要跑测试。
+
 ## 结构
 
-- `services/api/app/main.py`：所有路由（auth / catalog / learning / tutor / growth / exams / billing / admin）。
-- `services/api/app/db.py`：SQLite schema、迁移、每日活动、连续天数。新列要同时改 `SCHEMA` 和 `MIGRATIONS`。
-- `services/api/app/seed_data.py`：12 节课，课程是数据，不是代码。
-- `apps/web/lib/api.ts`：类型化 API 客户端；新增接口先在这里加类型。
+- `services/api/app/main.py`：路由（auth / catalog / learning / tutor / growth / exams / billing / admin）。
+- `services/api/app/database.py`：`DATABASE_URL` 解析、dialect 判断、`connect()`、`add_column()`。
+- `services/api/app/db.py`：schema、迁移、每日活动、连续天数；DDL 按 dialect 生成。
+- `services/api/app/ratelimit.py`：单实例内存滑动窗口，`allow(key, limit, window)`。
+- `services/api/app/llm.py`：OpenAI 兼容陪练，未配置/失败返回 `None`，路由降级脚本。
+- `services/api/app/mailer.py`：演示返回 token；生产替换 SMTP。
+- `services/api/app/seed_data.py`：12 节课，课程是数据。
+- `apps/web/lib/api.ts`：主 API 客户端；`auth-api.ts`、`content-api.ts` 分别管账号与课程后台。
 - `apps/web/app/*/page.tsx`：App Router 页面，全部 client component。
-- `apps/web/lib/useSpeech.ts`：Web Speech API 封装，能力检测失败时隐藏入口。
+- `apps/web/app/admin/content/page.tsx`：课程编辑器，活动用 JSON 数组。
 
 ## 约定
 
-- 鉴权：`Authorization: Bearer <token>`，token 存 SQLite `tokens` 表，30 天有效。
+- 鉴权：`Authorization: Bearer <token>`；token 30 天，可撤销。
+- 管理员：`users.role='admin'`；`/api/admin/*` 统一校验。
 - 判分只在服务端（`grade()`），前端不保存答案。
+- 课程发布状态：公开目录只返回 `published`。
 - 文案用中文，英语学习内容用英文；不出现广告位。
 - 免费层靠限量（每日 1 课 + 3 分钟 AI），不做广告。
-- 微信只做推广/体验课，不作为核心登录。
 
 ## 注意
 
-- SQLite 文件默认在 `services/api/data/yiyayo.db`，可用 `YIYAYO_DB` 覆盖；已被 gitignore。
-- 现有数据库升级靠 `init_db()` 里的 `ALTER TABLE`，索引要在迁移之后创建。
-- 演示数据里的排行榜用户是种子数据，不是真实用户。
+- 演示 token：`YIYAYO_EXPOSE_TOKENS=1` 时验证/重置接口返回 `dev_token`。
+- 管理员种子：`YIYAYO_SEED_ADMIN=1`，默认 `admin@yiyayo.app / admin12345`。
+- 迁移：`python scripts/migrate_sqlite_to_pg.py --source ... --target postgresql://...`，会重置序列。
+- 限流是进程内内存，多副本不共享。
 - Docker Compose 已提供，但当前沙箱无 Docker 权限，未验证。

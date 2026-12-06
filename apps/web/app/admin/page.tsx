@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
@@ -35,7 +36,12 @@ export default function AdminPage() {
           <h1 className="font-display text-3xl font-bold">运营后台</h1>
           <p className="mt-1 text-sm text-[var(--muted)]">演示数据 · 实时来自 API</p>
         </div>
-        <span className="chip">只读视图</span>
+        <div className="flex items-center gap-2">
+          <Link href="/admin/content" className="btn btn-ghost">
+            课程管理
+          </Link>
+          <span className="chip">只读视图</span>
+        </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">

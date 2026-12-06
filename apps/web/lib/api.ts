@@ -7,6 +7,8 @@ export type User = {
   cefr: string;
   goal: string;
   plan: "free" | "plus" | "pro";
+  role: "learner" | "admin";
+  email_verified: boolean;
   xp: number;
   streak: number;
   freeze_cards: number;
@@ -194,7 +196,14 @@ export const api = {
       done: boolean;
     }>("/api/tutor/sessions", { method: "POST", body: JSON.stringify({ persona }) }),
   tutorTurn: (persona: string, stage: number, text: string) =>
-    request<{ reply: string; stage: number; done: boolean; tip: string | null; today: { tasks: DailyTask[]; xp: number } }>(
+    request<{
+      reply: string;
+      stage: number;
+      done: boolean;
+      tip: string | null;
+      source: "llm" | "script";
+      today: { tasks: DailyTask[]; xp: number };
+    }>(
       "/api/tutor/turn",
       { method: "POST", body: JSON.stringify({ persona, stage, text }) }
     ),

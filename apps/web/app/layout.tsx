@@ -15,7 +15,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Nav />
         <main className="mx-auto w-full max-w-6xl px-5 pb-24 pt-8">{children}</main>
         <footer className="border-t border-[var(--line)] py-8 text-center text-sm text-[var(--muted)]">
-          YiYaYo · 演示版 v0.2 · 成人英语 · 考研 / 职场 / 旅游
+          YiYaYo · 演示版 v1.0 · 成人英语 · 考研 / 职场 / 旅游
         </footer>
       </body>
     </html>

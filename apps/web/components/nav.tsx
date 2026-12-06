@@ -57,7 +57,7 @@ export default function Nav() {
         <div className="flex shrink-0 items-center gap-2 text-xs">
           {user && <span className="chip hidden sm:inline-flex">🔥 {user.streak}</span>}
           <Link
-            href="/login"
+            href={user ? "/account" : "/login"}
             className="flex items-center gap-2 rounded-full border border-[var(--line)] bg-white px-3 py-1.5 hover:bg-[var(--paper-2)]"
           >
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--ink)] text-[10px] font-bold text-[var(--paper)]">

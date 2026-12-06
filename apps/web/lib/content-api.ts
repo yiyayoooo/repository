@@ -114,7 +114,7 @@ export const adminLessons = {
   create: async (lesson: LessonDraft): Promise<LessonAdmin> => {
     const data = await request<{ lesson: LessonAdmin }>("/api/admin/lessons", {
       method: "POST",
-      body: JSON.stringify({ lesson: { ...lesson, status: "draft" } }),
+      body: JSON.stringify(lesson),
     });
     return data.lesson;
   },
@@ -122,7 +122,7 @@ export const adminLessons = {
   update: async (lesson: LessonAdmin): Promise<LessonAdmin> => {
     const data = await request<{ lesson: LessonAdmin }>(lessonPath(lesson.id), {
       method: "PUT",
-      body: JSON.stringify({ lesson }),
+      body: JSON.stringify(lesson),
     });
     return data.lesson;
   },
