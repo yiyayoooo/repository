@@ -7,6 +7,7 @@ import secrets
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -470,15 +471,39 @@ def grade(activity: dict, answer: Any) -> dict:
         score = min(100, round(ratio * 130))
         correct = hits >= activity.get("min_hits", max(1, len(keywords) // 2))
         expected = activity.get("explain", "")
+    elif kind == "listen":
+        question = activity.get("question") or {}
+        if question.get("type") not in {"choice", "fill"}:
+            correct = False
+            score = 0
+            expected = activity.get("audio", "")
+        else:
+            result = grade(question, answer)
+            correct = result["correct"]
+            score = result["score"]
+            expected = result["expected"]
+    elif kind == "shadow":
+        text = normalize(answer) if isinstance(answer, str) else ""
+        prompt = normalize(activity.get("prompt", ""))
+        keywords = [normalize(k) for k in activity.get("keywords", [])]
+        hits = sum(1 for k in keywords if k and k in text)
+        ratio = hits / max(1, len(keywords))
+        similarity = SequenceMatcher(None, text, prompt).ratio() if text and prompt else 0.0
+        score = min(100, round(ratio * 70 + similarity * 30))
+        correct = bool(text) and hits >= activity.get("min_hits", max(1, len(keywords) // 2))
+        expected = activity.get("prompt", "") or activity.get("explain", "")
     else:
         correct = False
         score = 0
         expected = ""
+    explain = activity.get("explain", "")
+    if kind == "listen" and not explain:
+        explain = (activity.get("question") or {}).get("explain", "")
     return {
         "correct": correct,
         "score": score,
         "expected": expected,
-        "explain": activity.get("explain", ""),
+        "explain": explain,
     }
 
 
@@ -997,7 +1022,7 @@ class LessonIn(BaseModel):
 
 
 TRACK_IDS = {"kaoyan", "workplace", "travel", "daily"}
-ACTIVITY_TYPES = {"choice", "fill", "order", "retell"}
+ACTIVITY_TYPES = {"choice", "fill", "order", "retell", "listen", "shadow"}
 
 
 def client_key(request: Request, scope: str) -> str:
@@ -1174,6 +1199,26 @@ def validate_lesson(body: LessonIn) -> None:
                 raise HTTPException(status_code=400, detail=f"activity {index}: order answer must match items")
         if kind == "retell" and not isinstance(activity.get("keywords"), list):
             raise HTTPException(status_code=400, detail=f"activity {index}: retell keywords required")
+        if kind == "listen":
+            if not str(activity.get("audio", "")).strip():
+                raise HTTPException(status_code=400, detail=f"activity {index}: listen audio required")
+            question = activity.get("question") or {}
+            question_type = question.get("type")
+            if question_type not in {"choice", "fill"}:
+                raise HTTPException(status_code=400, detail=f"activity {index}: listen question type required")
+            if question_type == "choice":
+                options = question.get("options") or []
+                answer = question.get("answer")
+                if not options or not isinstance(answer, int) or not 0 <= answer < len(options):
+                    raise HTTPException(status_code=400, detail=f"activity {index}: invalid listen choice answer")
+            if question_type == "fill":
+                answers = question.get("answer")
+                if not isinstance(answers, list) or not answers:
+                    raise HTTPException(status_code=400, detail=f"activity {index}: listen fill answer must be a list")
+        if kind == "shadow":
+            keywords = activity.get("keywords")
+            if not isinstance(keywords, list) or not keywords:
+                raise HTTPException(status_code=400, detail=f"activity {index}: shadow keywords required")
 
 
 def admin_lesson(row) -> dict:

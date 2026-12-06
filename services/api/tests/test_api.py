@@ -15,6 +15,8 @@ ACTIVITY_FIELDS = {
     "fill": {"prompt", "answer", "explain"},
     "order": {"prompt", "items", "answer", "explain"},
     "retell": {"prompt", "keywords", "min_hits", "explain"},
+    "listen": {"prompt", "audio", "question", "explain"},
+    "shadow": {"prompt", "keywords", "min_hits", "explain"},
 }
 TRACK_COUNTS = {"kaoyan": 6, "workplace": 6, "travel": 6, "daily": 6}
 
@@ -112,6 +114,11 @@ def test_seed_lessons_cover_24():
             elif kind == "order":
                 assert activity["answer"] == activity["items"]
             elif kind == "retell":
+                assert 0 < activity["min_hits"] <= len(activity["keywords"])
+            elif kind == "listen":
+                assert activity["audio"]
+                assert activity["question"]["type"] in {"choice", "fill"}
+            elif kind == "shadow":
                 assert 0 < activity["min_hits"] <= len(activity["keywords"])
     assert seen_types == set(ACTIVITY_FIELDS)
 

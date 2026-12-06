@@ -9,6 +9,8 @@ const typeLabel: Record<string, string> = {
   fill: "填空",
   order: "排序",
   retell: "复述",
+  listen: "听力",
+  shadow: "跟读",
 };
 
 const ratings: { value: ReviewRating; label: string; hint: string; className: string }[] = [

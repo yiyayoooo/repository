@@ -28,12 +28,22 @@ export type LessonSummary = {
   activity_count: number;
 };
 
+export type ListenQuestion = {
+  type: "choice" | "fill";
+  options?: string[];
+  answer?: number | string[];
+  explain?: string;
+};
+
 export type Activity = {
-  type: "choice" | "fill" | "order" | "retell";
+  type: "choice" | "fill" | "order" | "retell" | "listen" | "shadow";
   prompt: string;
+  audio?: string;
+  question?: ListenQuestion;
   options?: string[];
   items?: string[];
   keywords?: string[];
+  min_hits?: number;
   explain?: string;
 };
 
