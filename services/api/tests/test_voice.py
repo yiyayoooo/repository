@@ -50,14 +50,25 @@ class StubProvider(BaseHTTPRequestHandler):
     last_body = b""
     last_auth = ""
     last_user_agent = ""
+    hits: dict[str, int] = {}
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         StubProvider.last_body = self.rfile.read(length)
         StubProvider.last_auth = self.headers.get("Authorization", "")
         StubProvider.last_user_agent = self.headers.get("User-Agent", "")
-        if self.path == "/asr":
-            payload = json.dumps({"text": " I went hiking with friends. "}).encode()
+        StubProvider.hits[self.path] = StubProvider.hits.get(self.path, 0) + 1
+        if self.path == "/asr-429-always" or (
+            self.path == "/asr-429" and StubProvider.hits[self.path] == 1
+        ):
+            self.send_response(429)
+            self.send_header("Retry-After", "0")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if self.path in {"/asr", "/asr-429", "/asr-empty"}:
+            text = "  " if self.path == "/asr-empty" else " I went hiking with friends. "
+            payload = json.dumps({"text": text}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
         elif self.path == "/tts":
@@ -78,6 +89,7 @@ class StubProvider(BaseHTTPRequestHandler):
 
 @pytest.fixture()
 def stub_provider():
+    StubProvider.hits.clear()
     server = ThreadingHTTPServer(("127.0.0.1", 0), StubProvider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -231,3 +243,46 @@ def test_audio_filename_normalizes_mime():
     assert voice.audio_filename("audio/mp4") == "audio.mp4"
     assert voice.audio_filename("audio/m4a") == "audio.m4a"
     assert voice.audio_filename("") == "audio.webm"
+
+
+def _transcribe(client, token):
+    return client.post(
+        "/api/voice/transcribe",
+        json={
+            "audio_base64": base64.b64encode(b"fake-webm-audio").decode(),
+            "mime": "audio/webm",
+        },
+        headers=auth(token),
+    )
+
+
+def test_transcribe_retries_once_on_rate_limit(client, monkeypatch, stub_provider):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("VOICE_ASR_URL", f"{stub_provider}/asr-429")
+    monkeypatch.setenv("VOICE_ASR_KEY", "test-key")
+
+    response = _transcribe(client, make_user(client))
+    assert response.status_code == 200
+    assert response.json()["text"] == "I went hiking with friends."
+    assert StubProvider.hits["/asr-429"] == 2
+
+
+def test_transcribe_surfaces_persistent_rate_limit(client, monkeypatch, stub_provider):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("VOICE_ASR_URL", f"{stub_provider}/asr-429-always")
+    monkeypatch.setenv("VOICE_ASR_KEY", "test-key")
+
+    response = _transcribe(client, make_user(client))
+    assert response.status_code == 429
+    assert "繁忙" in response.json()["detail"]
+    assert StubProvider.hits["/asr-429-always"] == 2
+
+
+def test_transcribe_rejects_empty_result(client, monkeypatch, stub_provider):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("VOICE_ASR_URL", f"{stub_provider}/asr-empty")
+    monkeypatch.setenv("VOICE_ASR_KEY", "test-key")
+
+    response = _transcribe(client, make_user(client))
+    assert response.status_code == 422
+    assert "没有识别到语音" in response.json()["detail"]

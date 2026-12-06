@@ -9,6 +9,7 @@ import binascii
 import http.client
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -18,6 +19,16 @@ ASR_TIMEOUT_SECONDS = 20
 TTS_TIMEOUT_SECONDS = 20
 MAX_AUDIO_BYTES = 8 * 1024 * 1024
 MAX_TEXT_CHARS = 400
+
+
+class AsrError(Exception):
+    """Provider failure with a user-facing message and HTTP status."""
+
+    def __init__(self, detail: str, status: int = 502) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.status = status
+
 
 # Groq sits behind Cloudflare, which rejects Python-urllib's default User-Agent.
 USER_AGENT = "yiyayo-api/1.3"
@@ -135,6 +146,15 @@ def _multipart(
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
+def _retry_delay(exc: urllib.error.HTTPError, attempt: int) -> float:
+    value = exc.headers.get("Retry-After") if exc.headers else None
+    try:
+        delay = float(value) if value is not None else 0.4 * (attempt + 1)
+    except ValueError:
+        delay = 0.4 * (attempt + 1)
+    return min(max(delay, 0.0), 2.0)
+
+
 def transcribe(audio: bytes, mime: str = "audio/webm", language: str | None = None) -> dict | None:
     config = asr_config()
     if config is None:
@@ -158,14 +178,32 @@ def transcribe(audio: bytes, mime: str = "audio/webm", language: str | None = No
         },
         method="POST",
     )
-    try:
-        with urllib.request.urlopen(request, timeout=ASR_TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
-        return None
+    payload = None
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(request, timeout=ASR_TIMEOUT_SECONDS) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code in {429, 500, 502, 503, 504} and attempt == 0:
+                time.sleep(_retry_delay(exc, attempt))
+                continue
+            if exc.code == 429:
+                raise AsrError("语音识别服务繁忙，请稍后重试", 429) from exc
+            raise AsrError("语音识别失败，请重试") from exc
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                raise AsrError("语音识别超时，请重试", 504) from exc
+            raise AsrError("语音识别失败，请重试") from exc
+        except TimeoutError as exc:
+            raise AsrError("语音识别超时，请重试", 504) from exc
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            raise AsrError("语音识别失败，请重试") from exc
+    if payload is None:
+        raise AsrError("语音识别失败，请重试")
     text = payload.get("text") if isinstance(payload, dict) else None
     if not isinstance(text, str) or not text.strip():
-        return None
+        raise AsrError("没有识别到语音，请再说一次", 422)
     return {"text": text.strip()}
 
 

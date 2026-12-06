@@ -527,7 +527,10 @@ def voice_transcribe(body: VoiceIn, user=Depends(get_user)) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     started = time.perf_counter()
-    result = voice.transcribe(audio, body.mime, body.language)
+    try:
+        result = voice.transcribe(audio, body.mime, body.language)
+    except voice.AsrError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
     if result is None:
         raise HTTPException(status_code=502, detail="asr provider failed")
     result["latency_ms"] = int((time.perf_counter() - started) * 1000)

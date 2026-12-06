@@ -78,3 +78,7 @@ ASR defaults to Groq `whisper-large-v3-turbo` when `GROQ_API_KEY` is set. Explic
 OpenAI-compatible provider. `GET /api/voice/status` shape is unchanged; `asr.model`
 reports the active model. Transcribed audio filenames follow the request mime
 (`audio/webm`, `audio/mp4`, `audio/mpeg`, ...) for provider compatibility.
+
+Transient ASR provider failures (429/5xx) are retried once. Exhausted rate limits
+return 429, timeouts 504, empty transcripts 422, and other provider failures 502;
+`detail` is user-facing Chinese text.
