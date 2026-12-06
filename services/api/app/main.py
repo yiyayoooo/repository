@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from . import tutor_engine
-from . import mailer, ratelimit, realtime, review, voice
+from . import mailer, observability, ratelimit, realtime, review, voice
 from .database import insert_returning_id
 from .db import (
     award_bonuses,
@@ -169,7 +169,7 @@ def get_token(authorization: str = Header(default="")) -> str:
     return token
 
 
-def get_user(token: str = Depends(get_token)) -> dict:
+def get_user(request: Request, token: str = Depends(get_token)) -> dict:
     with get_db() as conn:
         row = conn.execute(
             "SELECT u.*, t.expires_at AS token_expires_at"
@@ -178,6 +178,7 @@ def get_user(token: str = Depends(get_token)) -> dict:
         ).fetchone()
     if not row or row["token_expires_at"] < now_iso():
         raise HTTPException(status_code=401, detail="invalid token")
+    request.state.user_id = row["id"]
     return dict(row)
 
 
@@ -227,6 +228,7 @@ def lesson_row(row) -> dict:
 
 @app.on_event("startup")
 def startup() -> None:
+    observability.setup_logging()
     init_db()
     seed_admin()
 
@@ -234,9 +236,38 @@ def startup() -> None:
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
     started = time.perf_counter()
-    response = await call_next(request)
-    elapsed = (time.perf_counter() - started) * 1000
-    logger.info("%s %s %s %.0fms", request.method, request.url.path, response.status_code, elapsed)
+    request_id = observability.request_id_from_header(request.headers.get(observability.REQUEST_ID_HEADER))
+    context_token = observability.request_id_ctx.set(request_id)
+    try:
+        response = await call_next(request)
+    except Exception:
+        try:
+            observability.log_request(
+                request_id=request_id,
+                method=request.method,
+                path=request.url.path,
+                status=500,
+                latency_ms=(time.perf_counter() - started) * 1000,
+                user_id=getattr(request.state, "user_id", None),
+            )
+        except Exception:
+            pass
+        raise
+    finally:
+        observability.request_id_ctx.reset(context_token)
+
+    try:
+        observability.log_request(
+            request_id=request_id,
+            method=request.method,
+            path=request.url.path,
+            status=response.status_code,
+            latency_ms=(time.perf_counter() - started) * 1000,
+            user_id=getattr(request.state, "user_id", None),
+        )
+    except Exception:
+        pass
+    response.headers[observability.REQUEST_ID_HEADER] = request_id
     return response
 
 
@@ -532,13 +563,23 @@ def tutor_turn(body: TutorTurnIn, user=Depends(get_user)) -> dict:
         record_activity(conn, user["id"], tutor_turns=1)
         activity = award_bonuses(conn, user["id"])
     result = None
-    try:
-        from . import llm
+    from . import llm
 
+    llm_on = llm.configured()
+    started = time.perf_counter()
+    try:
         llm_result = llm.tutor_reply(body.persona, body.stage, body.text, [])
+        if llm_on:
+            observability.record_provider(
+                "llm", (time.perf_counter() - started) * 1000, bool(llm_result)
+            )
         if llm_result:
             result = {**tutor_engine.turn(body.persona, body.stage, body.text), **llm_result, "source": "llm"}
     except Exception:
+        if llm_on:
+            observability.record_provider(
+                "llm", (time.perf_counter() - started) * 1000, False
+            )
         logger.warning("llm tutor failed, falling back to script", exc_info=True)
     if result is None:
         result = tutor_engine.turn(body.persona, body.stage, body.text)
@@ -564,9 +605,12 @@ def voice_transcribe(body: VoiceIn, user=Depends(get_user)) -> dict:
     try:
         result = voice.transcribe(audio, body.mime, body.language)
     except voice.AsrError as exc:
+        observability.record_provider("asr", (time.perf_counter() - started) * 1000, False)
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
     if result is None:
+        observability.record_provider("asr", (time.perf_counter() - started) * 1000, False)
         raise HTTPException(status_code=502, detail="asr provider failed")
+    observability.record_provider("asr", (time.perf_counter() - started) * 1000, True)
     result["latency_ms"] = int((time.perf_counter() - started) * 1000)
     result["source"] = "provider"
     return result
@@ -582,9 +626,15 @@ def voice_tts(body: SpeechIn, user=Depends(get_user)) -> dict:
     if voice.tts_config() is None:
         raise HTTPException(status_code=503, detail="tts not configured")
     started = time.perf_counter()
-    result = voice.speak(text)
+    try:
+        result = voice.speak(text)
+    except Exception:
+        observability.record_provider("tts", (time.perf_counter() - started) * 1000, False)
+        raise
     if result is None:
+        observability.record_provider("tts", (time.perf_counter() - started) * 1000, False)
         raise HTTPException(status_code=502, detail="tts provider failed")
+    observability.record_provider("tts", (time.perf_counter() - started) * 1000, True)
     return {
         "audio_base64": voice.encode_audio(result["audio"]),
         "mime": result["mime"],
@@ -1054,6 +1104,11 @@ def require_admin(user=Depends(get_user)) -> dict:
     if user["role"] != "admin":
         raise HTTPException(status_code=403, detail="admin only")
     return user
+
+
+@app.get("/api/admin/metrics")
+def admin_metrics(admin=Depends(require_admin)) -> dict:
+    return observability.metrics_snapshot()
 
 
 def validate_lesson(body: LessonIn) -> None:

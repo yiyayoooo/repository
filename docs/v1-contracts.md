@@ -92,6 +92,12 @@ discoverable provider voices (`alloy`, `echo`, `fable`, `onyx`, `nova`, `shimmer
 and `default_voice` is always `alloy`; `voice` still reports the configured voice
 or `null` when TTS is unconfigured.
 
+Successful TTS audio is cached in-process: at most 64 entries with a 30-minute
+TTL, keyed by model, voice, and text. A cache hit skips the provider call. Failed
+or empty responses are not cached, and the cache is per process, so multiple
+replicas do not share entries. Unconfigured TTS still returns `null`, preserving
+the browser speech fallback.
+
 ## Realtime (v1.4)
 
 `GET /api/realtime/status` → `{configured, url, token_ttl_seconds}`. `url` is
@@ -104,8 +110,14 @@ or `null` when TTS is unconfigured.
 `api_token` is a separate 1-hour API bearer token for the voice agent. The API
 secret is never returned. Unconfigured LiveKit returns `503`.
 
-Successful TTS audio is cached in-process: at most 64 entries with a 30-minute
-TTL, keyed by model, voice, and text. A cache hit skips the provider call. Failed
-or empty responses are not cached, and the cache is per process, so multiple
-replicas do not share entries. Unconfigured TTS still returns `null`, preserving
-the browser speech fallback.
+## Observability (Platform)
+
+Every response carries `X-Request-ID`; a valid client-supplied value is
+propagated, otherwise a new one is generated. API logs are JSON objects with
+`request_id`, `user_id` (when authenticated), `method`, `path`, `status`, and
+`latency_ms`. Request bodies, passwords, bearer tokens, audio payloads, and
+transcripts are not logged.
+
+`GET /api/admin/metrics` (admin only) returns in-process provider metrics:
+`{providers: {asr|llm|tts: {count, success, failure, avg_latency_ms, p95_latency_ms}}, request_id_header}`.
+Metrics are per process and reset on restart.

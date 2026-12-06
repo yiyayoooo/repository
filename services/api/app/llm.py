@@ -114,6 +114,10 @@ def _post(base_url: str, api_key: str, model: str, messages: list[dict]) -> dict
     return _parse(content)
 
 
+def configured() -> bool:
+    return _config() is not None
+
+
 def tutor_reply(
     persona: str, stage: int, text: str, history: list[dict]
 ) -> dict | None:
