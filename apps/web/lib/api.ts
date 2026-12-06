@@ -43,7 +43,26 @@ export type DailyTask = { id: string; label: string; done: boolean; progress: nu
 
 export type Today = { tasks: DailyTask[]; lessons: number; answers: number; tutor_turns: number; xp: number };
 
-export type GrowthToday = Today & { date: string; week_xp: number; streak: number; freeze_cards: number };
+export type PlanTask = {
+  id: "review" | "lesson" | "tutor";
+  kind: "review" | "lesson" | "tutor";
+  title: string;
+  reason: string;
+  href: string;
+  count?: number;
+  lesson_id?: string | null;
+  persona?: string;
+};
+
+export type DailyPlan = { tasks: PlanTask[]; source: string; goal: string; cefr: string };
+
+export type GrowthToday = Today & {
+  date: string;
+  week_xp: number;
+  streak: number;
+  freeze_cards: number;
+  plan: DailyPlan;
+};
 
 export type LeaderboardEntry = { id: number; name: string; xp: number };
 

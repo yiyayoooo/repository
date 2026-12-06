@@ -1,4 +1,5 @@
 import Link from "next/link";
+import DailyPlan from "@/components/daily-plan";
 
 const tracks = [
   { name: "考研英语二", desc: "长难句、熟词僻义、复试口语", color: "#d9481c", href: "/learn?track=kaoyan" },
@@ -68,6 +69,8 @@ export default function Home() {
           </div>
         </div>
       </section>
+
+      <DailyPlan />
 
       <section>
         <div className="flex items-end justify-between gap-4">
