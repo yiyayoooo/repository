@@ -1,0 +1,56 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-yiyayo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-yiyayo}
+      POSTGRES_DB: ${POSTGRES_DB:-yiyayo}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-yiyayo} -d ${POSTGRES_DB:-yiyayo}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    build: ./services/api
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-yiyayo}:${POSTGRES_PASSWORD:-yiyayo}@db:5432/${POSTGRES_DB:-yiyayo}
+      YIYAYO_SEED_ADMIN: "1"
+      YIYAYO_EXPOSE_TOKENS: "1"
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@yiyayo.app}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin12345}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      VOICE_ASR_URL: ${VOICE_ASR_URL:-}
+      VOICE_ASR_KEY: ${VOICE_ASR_KEY:-}
+      VOICE_ASR_MODEL: ${VOICE_ASR_MODEL:-whisper-1}
+      VOICE_TTS_URL: ${VOICE_TTS_URL:-}
+      VOICE_TTS_KEY: ${VOICE_TTS_KEY:-}
+      VOICE_TTS_MODEL: ${VOICE_TTS_MODEL:-tts-1}
+      VOICE_TTS_VOICE: ${VOICE_TTS_VOICE:-alloy}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "12001:12001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:12001/api/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  web:
+    build: ./apps/web
+    environment:
+      API_URL: http://api:12001
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "12000:12000"
+
+volumes:
+  pg-data:

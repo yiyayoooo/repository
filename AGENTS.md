@@ -1,0 +1,59 @@
+# AGENTS.md
+
+YiYaYo 成人英语学习产品。前端中文界面，英文学习内容。
+
+## 运行
+
+```bash
+cd services/api && pip install -r requirements.txt
+DATABASE_URL=postgresql://yiyayo:yiyayo@127.0.0.1:5432/yiyayo \
+  YIYAYO_SEED_ADMIN=1 YIYAYO_EXPOSE_TOKENS=1 \
+  python -m uvicorn app.main:app --host 127.0.0.1 --port 12001
+
+cd apps/web && npm install && npm run dev   # 12000
+```
+
+`./scripts/dev.sh` 同时起两个服务。不设 `DATABASE_URL` 时用 SQLite，演示环境用本地 Postgres。
+
+## 测试与构建
+
+```bash
+cd services/api && python -m pytest tests -q
+DATABASE_URL=postgresql://yiyayo:yiyayo@127.0.0.1:5432/yiyayo_test python -m pytest tests -q
+cd apps/web && npm run build
+```
+
+新增列必须同时改 `SCHEMA` 和 `MIGRATIONS`，两种 dialect 都要跑测试。
+
+## 结构
+
+- `services/api/app/main.py`：路由（auth / catalog / learning / tutor / growth / exams / billing / admin）。
+- `services/api/app/database.py`：`DATABASE_URL` 解析、dialect 判断、`connect()`、`add_column()`。
+- `services/api/app/db.py`：schema、迁移、每日活动、连续天数；DDL 按 dialect 生成。
+- `services/api/app/ratelimit.py`：单实例内存滑动窗口，`allow(key, limit, window)`。
+- `services/api/app/llm.py`：OpenAI 兼容陪练，未配置/失败返回 `None`，路由降级脚本。
+- `services/api/app/voice.py`：OpenAI 兼容 ASR/TTS，未配置/失败返回 `None`，前端退回浏览器语音。
+- `services/api/app/mailer.py`：演示返回 token；生产替换 SMTP。
+- `services/api/app/seed_data.py`：12 节课，课程是数据。
+- `apps/web/lib/api.ts`：主 API 客户端；`auth-api.ts`、`content-api.ts` 分别管账号与课程后台。
+- `apps/web/app/*/page.tsx`：App Router 页面，全部 client component。
+- `apps/web/app/admin/content/page.tsx`：课程编辑器，活动用 JSON 数组。
+- `apps/web/app/voice/page.tsx`：语音 POC，录音 / 识别 / 对话 / 朗读与分段延迟；`lib/voice-api.ts` 是客户端。
+
+## 约定
+
+- 鉴权：`Authorization: Bearer <token>`；token 30 天，可撤销。
+- 管理员：`users.role='admin'`；`/api/admin/*` 统一校验。
+- 判分只在服务端（`grade()`），前端不保存答案。
+- 课程发布状态：公开目录只返回 `published`。
+- 文案用中文，英语学习内容用英文；不出现广告位。
+- 免费层靠限量（每日 1 课 + 3 分钟 AI），不做广告。
+
+## 注意
+
+- 演示 token：`YIYAYO_EXPOSE_TOKENS=1` 时验证/重置接口返回 `dev_token`。
+- 管理员种子：`YIYAYO_SEED_ADMIN=1`，默认 `admin@yiyayo.app / admin12345`。
+- 迁移：`python scripts/migrate_sqlite_to_pg.py --source ... --target postgresql://...`，会重置序列。
+- 限流是进程内内存，多副本不共享。
+- 语音服务端变量：`VOICE_ASR_*`、`VOICE_TTS_*`；留空时 `/voice` 用浏览器 Web Speech。
+- Docker Compose 已提供，但当前沙箱无 Docker 权限，未验证。

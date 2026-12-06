@@ -1,0 +1,239 @@
+export type User = {
+  id: number;
+  name: string;
+  email: string | null;
+  is_guest: boolean;
+  region: string;
+  cefr: string;
+  goal: string;
+  plan: "free" | "plus" | "pro";
+  role: "learner" | "admin";
+  email_verified: boolean;
+  xp: number;
+  streak: number;
+  freeze_cards: number;
+  last_study: string | null;
+};
+
+export type Track = { id: string; name: string; desc: string; color: string; lessons: number };
+
+export type LessonSummary = {
+  id: string;
+  track: string;
+  title: string;
+  subtitle: string;
+  cefr: string;
+  minutes: number;
+  objectives: string[];
+  activity_count: number;
+};
+
+export type Activity = {
+  type: "choice" | "fill" | "order" | "retell";
+  prompt: string;
+  options?: string[];
+  items?: string[];
+  keywords?: string[];
+  explain?: string;
+};
+
+export type Lesson = LessonSummary & { activities: Activity[] };
+
+export type DailyTask = { id: string; label: string; done: boolean; progress: number; target: number };
+
+export type Today = { tasks: DailyTask[]; lessons: number; answers: number; tutor_turns: number; xp: number };
+
+export type GrowthToday = Today & { date: string; week_xp: number; streak: number; freeze_cards: number };
+
+export type LeaderboardEntry = { id: number; name: string; xp: number };
+
+export type ExamQuestion = {
+  id: number;
+  type: "choice" | "fill" | "order";
+  prompt: string;
+  options?: string[] | null;
+  items?: string[] | null;
+  lesson_title: string;
+};
+
+export type Exam = { id: string; track: string; total: number; seconds: number; questions: ExamQuestion[] };
+
+export type ExamDetail = {
+  id: number;
+  prompt: string;
+  your_answer: unknown;
+  correct_answer: string;
+  correct: boolean;
+  explain: string;
+};
+
+export type ExamResult = {
+  id: string;
+  score: number;
+  correct: number;
+  total: number;
+  xp_earned: number;
+  detail: ExamDetail[];
+};
+
+const TOKEN_KEY = "yiyayo_token";
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string) {
+  window.localStorage.setItem(TOKEN_KEY, token);
+}
+
+export function clearToken() {
+  if (typeof window !== "undefined") window.localStorage.removeItem(TOKEN_KEY);
+}
+
+export function notifyUserChanged() {
+  window.dispatchEvent(new Event("yiyayo:user"));
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`${res.status}: ${text.slice(0, 200)}`);
+  }
+  return (await res.json()) as T;
+}
+
+async function guestLogin(): Promise<User> {
+  const data = await request<{ token: string; user: User }>("/api/auth/guest", {
+    method: "POST",
+    body: JSON.stringify({ name: "学习者", goal: "kaoyan" }),
+  });
+  setToken(data.token);
+  return data.user;
+}
+
+export async function ensureUser(): Promise<User> {
+  const token = getToken();
+  if (token) {
+    try {
+      const data = await request<{ user: User }>("/api/me");
+      return data.user;
+    } catch {
+      clearToken();
+    }
+  }
+  return guestLogin();
+}
+
+export const api = {
+  me: () =>
+    request<{
+      user: User;
+      attempts: { lesson_id: string; score: number }[];
+      completed_lessons: number;
+      total_lessons: number;
+      today: Today;
+    }>("/api/me"),
+  register: (email: string, password: string, name: string) =>
+    request<{ token: string; user: User }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email, password, name }),
+    }),
+  login: (email: string, password: string) =>
+    request<{ token: string; user: User }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  guest: guestLogin,
+  upgrade: (email: string, password: string, name: string) =>
+    request<{ user: User }>("/api/auth/upgrade", {
+      method: "POST",
+      body: JSON.stringify({ email, password, name }),
+    }),
+  logout: async () => {
+    try {
+      await request("/api/auth/logout", { method: "POST" });
+    } finally {
+      clearToken();
+    }
+  },
+  tracks: () => request<{ tracks: Track[] }>("/api/catalog/tracks"),
+  lessons: (track?: string) =>
+    request<{ lessons: LessonSummary[] }>(`/api/catalog/lessons${track ? `?track=${track}` : ""}`),
+  lesson: (id: string) => request<Lesson>(`/api/lessons/${id}`),
+  answer: (id: string, activityIndex: number, answer: unknown) =>
+    request<{ correct: boolean; score: number; expected: string; explain: string; today: { tasks: DailyTask[]; xp: number } }>(
+      `/api/lessons/${id}/answer`,
+      { method: "POST", body: JSON.stringify({ activity_index: activityIndex, answer }) }
+    ),
+  complete: (id: string, score: number) =>
+    request<{
+      xp_earned: number;
+      score: number;
+      streak: number;
+      user: User;
+      today: { tasks: DailyTask[]; xp: number };
+    }>(`/api/lessons/${id}/complete`, { method: "POST", body: JSON.stringify({ score }) }),
+  tutorStart: (persona: string) =>
+    request<{
+      persona: string;
+      name: string;
+      role: string;
+      tagline: string;
+      color: string;
+      reply: string;
+      stage: number;
+      total_stages: number;
+      done: boolean;
+    }>("/api/tutor/sessions", { method: "POST", body: JSON.stringify({ persona }) }),
+  tutorTurn: (persona: string, stage: number, text: string) =>
+    request<{
+      reply: string;
+      stage: number;
+      done: boolean;
+      tip: string | null;
+      source: "llm" | "script";
+      today: { tasks: DailyTask[]; xp: number };
+    }>(
+      "/api/tutor/turn",
+      { method: "POST", body: JSON.stringify({ persona, stage, text }) }
+    ),
+  growthToday: () => request<GrowthToday>("/api/growth/today"),
+  leaderboard: () =>
+    request<{ week_start: string; entries: LeaderboardEntry[]; me: LeaderboardEntry & { rank: number } }>(
+      "/api/growth/leaderboard"
+    ),
+  plans: () =>
+    request<{
+      plans: { id: string; name: string; price_cn: string; price_global: string; ai_minutes: number; features: string[] }[];
+    }>("/api/plans"),
+  subscribe: (plan: string) =>
+    request<{ user: User; plan: string }>("/api/subscribe", { method: "POST", body: JSON.stringify({ plan }) }),
+  createExam: (track: string, count = 8) =>
+    request<Exam>("/api/exams", { method: "POST", body: JSON.stringify({ track, count }) }),
+  submitExam: (id: string, answers: unknown[]) =>
+    request<ExamResult>(`/api/exams/${id}/submit`, { method: "POST", body: JSON.stringify({ answers }) }),
+  getExam: (id: string) => request<Exam | (ExamResult & { detail: ExamDetail[] })>(`/api/exams/${id}`),
+  adminStats: () =>
+    request<{
+      users: number;
+      registered: number;
+      guests: number;
+      active_today: number;
+      attempts: number;
+      exams: number;
+      avg_score: number;
+      plans: Record<string, number>;
+      lessons_by_track: Record<string, number>;
+      recent: { name: string; lesson_id: string; score: number; completed_at: string }[];
+    }>("/api/admin/stats"),
+};
