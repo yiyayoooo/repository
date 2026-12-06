@@ -70,3 +70,15 @@ Activity types: `choice {prompt, options[], answer: number, explain}`,
 
 Both endpoints require a bearer token. Client falls back to browser Web Speech when
 the corresponding provider is not configured.
+
+## Voice (v1.3)
+
+ASR defaults to Groq `whisper-large-v3-turbo` when `GROQ_API_KEY` is set. Explicit
+`VOICE_ASR_URL` / `VOICE_ASR_KEY` / `VOICE_ASR_MODEL` still override it with any
+OpenAI-compatible provider. `GET /api/voice/status` shape is unchanged; `asr.model`
+reports the active model. Transcribed audio filenames follow the request mime
+(`audio/webm`, `audio/mp4`, `audio/mpeg`, ...) for provider compatibility.
+
+Transient ASR provider failures (429/5xx) are retried once. Exhausted rate limits
+return 429, timeouts 504, empty transcripts 422, and other provider failures 502;
+`detail` is user-facing Chinese text.

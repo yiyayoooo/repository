@@ -7,9 +7,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from fastapi.testclient import TestClient
 
+from app import voice
 from app.main import app
 
 ENV_KEYS = [
+    "GROQ_API_KEY",
     "VOICE_ASR_URL",
     "VOICE_ASR_KEY",
     "VOICE_ASR_MODEL",
@@ -45,11 +47,28 @@ def clear_env(monkeypatch):
 
 
 class StubProvider(BaseHTTPRequestHandler):
+    last_body = b""
+    last_auth = ""
+    last_user_agent = ""
+    hits: dict[str, int] = {}
+
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
-        self.rfile.read(length)
-        if self.path == "/asr":
-            payload = json.dumps({"text": " I went hiking with friends. "}).encode()
+        StubProvider.last_body = self.rfile.read(length)
+        StubProvider.last_auth = self.headers.get("Authorization", "")
+        StubProvider.last_user_agent = self.headers.get("User-Agent", "")
+        StubProvider.hits[self.path] = StubProvider.hits.get(self.path, 0) + 1
+        if self.path == "/asr-429-always" or (
+            self.path == "/asr-429" and StubProvider.hits[self.path] == 1
+        ):
+            self.send_response(429)
+            self.send_header("Retry-After", "0")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if self.path in {"/asr", "/asr-429", "/asr-empty"}:
+            text = "  " if self.path == "/asr-empty" else " I went hiking with friends. "
+            payload = json.dumps({"text": text}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
         elif self.path == "/tts":
@@ -70,6 +89,7 @@ class StubProvider(BaseHTTPRequestHandler):
 
 @pytest.fixture()
 def stub_provider():
+    StubProvider.hits.clear()
     server = ThreadingHTTPServer(("127.0.0.1", 0), StubProvider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -157,3 +177,112 @@ def test_voice_errors(client, monkeypatch, stub_provider):
         headers=auth(token),
     )
     assert failed.status_code == 502
+
+
+def test_groq_asr_defaults_from_groq_key(client, monkeypatch):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test")
+    token = make_user(client)
+    body = client.get("/api/voice/status", headers=auth(token)).json()
+    assert body["asr"] == {"configured": True, "model": "whisper-large-v3-turbo"}
+    assert body["tts"]["configured"] is False
+
+
+def test_groq_asr_call_uses_turbo_model(client, monkeypatch, stub_provider):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test")
+    monkeypatch.setattr(voice, "GROQ_ASR_URL", f"{stub_provider}/asr")
+    token = make_user(client)
+
+    response = client.post(
+        "/api/voice/transcribe",
+        json={
+            "audio_base64": base64.b64encode(b"fake-webm-audio").decode(),
+            "mime": "audio/webm;codecs=opus",
+        },
+        headers=auth(token),
+    )
+    assert response.status_code == 200
+    assert response.json()["text"] == "I went hiking with friends."
+    assert b'name="model"\r\n\r\nwhisper-large-v3-turbo' in StubProvider.last_body
+    assert b'filename="audio.webm"' in StubProvider.last_body
+    assert b"Content-Type: audio/webm" in StubProvider.last_body
+    assert StubProvider.last_auth == "Bearer groq-test"
+    assert StubProvider.last_user_agent == voice.USER_AGENT
+
+
+def test_asr_config_explicit_provider_overrides_groq(monkeypatch):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test")
+    monkeypatch.setenv("VOICE_ASR_URL", "http://127.0.0.1:12002/v1/audio/transcriptions")
+    monkeypatch.setenv("VOICE_ASR_KEY", "local")
+    monkeypatch.setenv("VOICE_ASR_MODEL", "whisper-tiny.en")
+    assert voice.asr_config() == (
+        "http://127.0.0.1:12002/v1/audio/transcriptions",
+        "local",
+        "whisper-tiny.en",
+    )
+
+
+def test_asr_config_groq_url_reuses_groq_key(monkeypatch):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test")
+    monkeypatch.setenv("VOICE_ASR_URL", voice.GROQ_ASR_URL)
+    assert voice.asr_config() == (voice.GROQ_ASR_URL, "groq-test", "whisper-large-v3-turbo")
+
+
+def test_asr_config_custom_url_without_key_does_not_reuse_groq_key(monkeypatch):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test")
+    monkeypatch.setenv("VOICE_ASR_URL", "http://127.0.0.1:12002/v1/audio/transcriptions")
+    assert voice.asr_config() is None
+
+
+def test_audio_filename_normalizes_mime():
+    assert voice.audio_filename("audio/webm;codecs=opus") == "audio.webm"
+    assert voice.audio_filename("audio/mp4") == "audio.mp4"
+    assert voice.audio_filename("audio/m4a") == "audio.m4a"
+    assert voice.audio_filename("") == "audio.webm"
+
+
+def _transcribe(client, token):
+    return client.post(
+        "/api/voice/transcribe",
+        json={
+            "audio_base64": base64.b64encode(b"fake-webm-audio").decode(),
+            "mime": "audio/webm",
+        },
+        headers=auth(token),
+    )
+
+
+def test_transcribe_retries_once_on_rate_limit(client, monkeypatch, stub_provider):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("VOICE_ASR_URL", f"{stub_provider}/asr-429")
+    monkeypatch.setenv("VOICE_ASR_KEY", "test-key")
+
+    response = _transcribe(client, make_user(client))
+    assert response.status_code == 200
+    assert response.json()["text"] == "I went hiking with friends."
+    assert StubProvider.hits["/asr-429"] == 2
+
+
+def test_transcribe_surfaces_persistent_rate_limit(client, monkeypatch, stub_provider):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("VOICE_ASR_URL", f"{stub_provider}/asr-429-always")
+    monkeypatch.setenv("VOICE_ASR_KEY", "test-key")
+
+    response = _transcribe(client, make_user(client))
+    assert response.status_code == 429
+    assert "繁忙" in response.json()["detail"]
+    assert StubProvider.hits["/asr-429-always"] == 2
+
+
+def test_transcribe_rejects_empty_result(client, monkeypatch, stub_provider):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("VOICE_ASR_URL", f"{stub_provider}/asr-empty")
+    monkeypatch.setenv("VOICE_ASR_KEY", "test-key")
+
+    response = _transcribe(client, make_user(client))
+    assert response.status_code == 422
+    assert "没有识别到语音" in response.json()["detail"]

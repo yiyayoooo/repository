@@ -2,7 +2,7 @@
 
 成人英语学习产品：考研英语二 / 职场 / 旅游 / 日常四条轨道，AI 语音陪练，订阅制（Free / Plus / Pro）。
 
-当前是 **v1.2 Web 演示版**：账号硬化、PostgreSQL、内容后台、LLM 陪练、语音对话都已接入。`/voice` 默认走本地语音服务（faster-whisper + edge-tts），按 ASR / 对话 / TTS 分段记录延迟；LiveKit 实时流尚未接入。
+当前是 **v1.3 Web 演示版**：账号硬化、PostgreSQL、内容后台、LLM 陪练、语音对话都已接入。`/voice` 的 ASR 默认走 Groq `whisper-large-v3-turbo`，TTS 按 `VOICE_TTS_*` 配置、未配置时用浏览器朗读；按 ASR / 对话 / TTS 分段记录延迟，LiveKit 实时流尚未接入。
 
 产品与架构规格在独立仓库 [`yiyayoooo/spec`](https://github.com/yiyayoooo/spec)，通过 git submodule 引用。
 
@@ -40,14 +40,35 @@ npm run dev            # http://localhost:12000
 ./scripts/dev.sh
 ```
 
+### Supabase
+
+Supabase 的直连域名 `db.<ref>.supabase.co` 只解析 IPv6，容器或 CI 里通常连不上。用 IPv4 的 session pooler，用户名是 `postgres.<ref>`：
+
+```bash
+export DATABASE_URL='postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/yiyayo?sslmode=require'
+```
+
+先在控制台或 psql 里建 `yiyayo`（演示）与 `yiyayo_test`（测试）两个库，应用启动时会自动建表并灌入 12 节课。
+
+从本地 SQLite 迁移到空库（脚本会建表、复制数据并重置序列）：
+
+```bash
+python scripts/migrate_sqlite_to_pg.py \
+  --source services/api/data/yiyayo.db \
+  --target "$DATABASE_URL"
+```
+
+目标库已有用户时脚本会拒绝；确需合并再加 `--force`，并用 `--backup <file>` 先把目标数据导出为 SQLite。
+
 前端通过 Next.js rewrite 把 `/api/*` 代理到 `http://127.0.0.1:12001`，浏览器只需访问 12000。
 
 演示账号：
 
 | 角色 | 邮箱 | 密码 |
 |---|---|---|
-| 学员 | `lin.demo@yiyayo.app` | `yiyayo2026` |
 | 管理员 | `admin@yiyayo.app` | `admin12345` |
+
+学员直接点“游客”进入，或调用 `POST /api/auth/guest`；正式账号走注册接口（密码至少 8 位）。管理员需要 `YIYAYO_SEED_ADMIN=1`（上面的启动命令和 Compose 已默认开启）。
 
 ## 容器
 
@@ -71,7 +92,7 @@ Compose 内置 Postgres 17、API 健康检查、管理员种子账号。
 | AI 陪练 | 3 个角色；配置 LLM 时走 OpenAI 兼容接口，失败自动降级脚本 |
 | 订阅 | Free / Plus / Pro，演示环境不扣费 |
 | 后台 | 运营看板 + 课程内容管理（`/admin`、`/admin/content`） |
-| 语音 POC | `/voice`：录音 → 本地 ASR → 陪练 → 本地 TTS，分段延迟；未配置时用浏览器语音 |
+| 语音 POC | `/voice`：录音 → Groq ASR（`whisper-large-v3-turbo`）→ 陪练 → TTS，分段延迟；未配置时用浏览器语音 |
 
 ## API
 
@@ -114,18 +135,29 @@ POST /api/admin/lessons/{id}/publish {published}
 
 | 变量 | 说明 |
 |---|---|
-| `DATABASE_URL` | 默认 SQLite；生产用 `postgresql://...` |
+| `DATABASE_URL` | 默认 SQLite；生产用 `postgresql://...`；Supabase 走 session pooler（见下） |
 | `YIYAYO_EXPOSE_TOKENS` | 演示环境在响应里返回验证/重置 token |
 | `YIYAYO_SEED_ADMIN` | 启动时创建/升级管理员账号 |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | 管理员种子凭据 |
 | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | OpenAI 兼容 LLM；留空走脚本 |
-| `VOICE_ASR_URL` / `VOICE_ASR_KEY` / `VOICE_ASR_MODEL` | OpenAI 兼容转写；留空用浏览器识别 |
+| `GROQ_API_KEY` | 设置后 ASR 默认用 Groq `whisper-large-v3-turbo` |
+| `VOICE_ASR_URL` / `VOICE_ASR_KEY` / `VOICE_ASR_MODEL` | 覆盖默认 ASR，接任意 OpenAI 兼容转写；留空且无 `GROQ_API_KEY` 时用浏览器识别 |
 | `VOICE_TTS_URL` / `VOICE_TTS_KEY` / `VOICE_TTS_MODEL` / `VOICE_TTS_VOICE` | OpenAI 兼容语音合成；留空用浏览器朗读 |
 | `VOICE_LOCAL_ASR_MODEL` / `VOICE_LOCAL_COMPUTE` | 本地语音服务的 Whisper 模型（默认 `tiny.en`）与量化方式（默认 `int8`） |
 
+## 语音（Groq ASR）
+
+设置 `GROQ_API_KEY` 即启用 Groq `whisper-large-v3-turbo`，不需要其他语音变量：
+
+```bash
+export GROQ_API_KEY=...
+```
+
+`GET /api/voice/status` 会返回 `asr.model = whisper-large-v3-turbo`。想换其他 OpenAI 兼容转写服务，再设置 `VOICE_ASR_*` 覆盖。
+
 ## 本地语音（可选）
 
-不接外部语音 API 时，可以跑仓库自带的本地服务：
+不接外部语音 API 时，可以跑仓库自带的本地服务（ASR + TTS）：
 
 ```bash
 pip install -r services/voice-local/requirements.txt
@@ -151,6 +183,9 @@ python -m pytest tests -q
 
 # PostgreSQL
 DATABASE_URL=postgresql://yiyayo:yiyayo@127.0.0.1:5432/yiyayo_test python -m pytest tests -q
+
+# Supabase
+DATABASE_URL='postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/yiyayo_test?sslmode=require' python -m pytest tests -q
 ```
 
 覆盖：健康检查、注册/登录/重复邮箱、游客升级、验证/重置/改密/会话、限流、四类判分、结算与每日任务、模考、周榜、课程后台、LLM 成功与降级、语音 ASR/TTS 成功与降级。
@@ -160,6 +195,7 @@ DATABASE_URL=postgresql://yiyayo:yiyayo@127.0.0.1:5432/yiyayo_test python -m pyt
 - 邮件未接 SMTP：演示环境直接返回 token；生产替换 `mailer.py`。
 - 限流为单实例内存；多副本需换 Redis。
 - LLM 默认未配置；配置后仍保留脚本降级。
+- Groq ASR 需要 `GROQ_API_KEY` 与外网；未配置时 `/voice` 退回浏览器识别。
 - 本地语音默认 `tiny.en`，只覆盖英文；edge-tts 依赖外网；LiveKit 实时流尚未接入。
 - 服务端语音未配置时，`/voice` 自动退回浏览器识别与朗读。
 - 语音走浏览器 Web Speech API（Chrome/Edge），App 内计划接 LiveKit + 自建 ASR/TTS。
@@ -168,7 +204,7 @@ DATABASE_URL=postgresql://yiyayo:yiyayo@127.0.0.1:5432/yiyayo_test python -m pyt
 
 ## 下一步
 
-1. 语音链路：把本地服务换成 LiveKit + SenseVoice + CosyVoice2，做流式首字延迟压测。
+1. 语音链路：ASR 已切 Groq；下一步接 LiveKit + 自建 SenseVoice / CosyVoice2，做流式首字延迟压测。
 2. Flutter App 复用同一套 API，先做学习 + 陪练。
 3. 支付与订阅对账，微信小程序只做推广与体验课。
 4. 内容侧接 Duolingo / 新概念 / BBC / 影视素材的授权与改写流程。

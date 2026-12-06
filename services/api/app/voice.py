@@ -1,11 +1,17 @@
-"""OpenAI-compatible speech adapters. Unconfigured or failing calls return None."""
+"""OpenAI-compatible speech adapters. Unconfigured or failing calls return None.
+
+ASR defaults to Groq's whisper-large-v3-turbo when GROQ_API_KEY is set; explicit
+VOICE_ASR_* variables override it with any OpenAI-compatible provider.
+"""
 
 import base64
 import binascii
 import http.client
 import json
 import os
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -15,16 +21,62 @@ MAX_AUDIO_BYTES = 8 * 1024 * 1024
 MAX_TEXT_CHARS = 400
 
 
+class AsrError(Exception):
+    """Provider failure with a user-facing message and HTTP status."""
+
+    def __init__(self, detail: str, status: int = 502) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.status = status
+
+
+# Groq sits behind Cloudflare, which rejects Python-urllib's default User-Agent.
+USER_AGENT = "yiyayo-api/1.3"
+GROQ_ASR_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+GROQ_ASR_MODEL = "whisper-large-v3-turbo"
+
+AUDIO_FILENAMES = {
+    "audio/webm": "audio.webm",
+    "audio/ogg": "audio.ogg",
+    "audio/mp4": "audio.mp4",
+    "audio/m4a": "audio.m4a",
+    "audio/x-m4a": "audio.m4a",
+    "audio/mpeg": "audio.mp3",
+    "audio/wav": "audio.wav",
+    "audio/x-wav": "audio.wav",
+    "audio/flac": "audio.flac",
+}
+
+
 def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
+
+
+def _is_groq(url: str) -> bool:
+    return urllib.parse.urlsplit(url).hostname == "api.groq.com"
 
 
 def asr_config() -> tuple[str, str, str] | None:
     url = _env("VOICE_ASR_URL")
     key = _env("VOICE_ASR_KEY")
-    if not (url and key):
+    model = _env("VOICE_ASR_MODEL")
+    if not url:
+        if key:
+            return None
+        key = _env("GROQ_API_KEY")
+        if not key:
+            return None
+        return GROQ_ASR_URL, key, model or GROQ_ASR_MODEL
+    if not key and _is_groq(url):
+        key = _env("GROQ_API_KEY")
+    if not key:
         return None
-    return url, key, _env("VOICE_ASR_MODEL") or "whisper-1"
+    return url, key, model or (GROQ_ASR_MODEL if _is_groq(url) else "whisper-1")
+
+
+def audio_filename(mime: str) -> str:
+    base = (mime or "").split(";")[0].strip().lower()
+    return AUDIO_FILENAMES.get(base, "audio.webm")
 
 
 def tts_config() -> tuple[str, str, str, str] | None:
@@ -94,6 +146,15 @@ def _multipart(
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
+def _retry_delay(exc: urllib.error.HTTPError, attempt: int) -> float:
+    value = exc.headers.get("Retry-After") if exc.headers else None
+    try:
+        delay = float(value) if value is not None else 0.4 * (attempt + 1)
+    except ValueError:
+        delay = 0.4 * (attempt + 1)
+    return min(max(delay, 0.0), 2.0)
+
+
 def transcribe(audio: bytes, mime: str = "audio/webm", language: str | None = None) -> dict | None:
     config = asr_config()
     if config is None:
@@ -102,7 +163,10 @@ def transcribe(audio: bytes, mime: str = "audio/webm", language: str | None = No
     fields = {"model": model, "response_format": "json"}
     if language:
         fields["language"] = language
-    body, content_type = _multipart(fields, [("file", "audio.webm", mime or "audio/webm", audio)])
+    content_mime = (mime or "audio/webm").split(";")[0].strip().lower() or "audio/webm"
+    body, content_type = _multipart(
+        fields, [("file", audio_filename(content_mime), content_mime, audio)]
+    )
     request = urllib.request.Request(
         url=url,
         data=body,
@@ -110,17 +174,36 @@ def transcribe(audio: bytes, mime: str = "audio/webm", language: str | None = No
             "Authorization": f"Bearer {key}",
             "Accept": "application/json",
             "Content-Type": content_type,
+            "User-Agent": USER_AGENT,
         },
         method="POST",
     )
-    try:
-        with urllib.request.urlopen(request, timeout=ASR_TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
-        return None
+    payload = None
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(request, timeout=ASR_TIMEOUT_SECONDS) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code in {429, 500, 502, 503, 504} and attempt == 0:
+                time.sleep(_retry_delay(exc, attempt))
+                continue
+            if exc.code == 429:
+                raise AsrError("语音识别服务繁忙，请稍后重试", 429) from exc
+            raise AsrError("语音识别失败，请重试") from exc
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                raise AsrError("语音识别超时，请重试", 504) from exc
+            raise AsrError("语音识别失败，请重试") from exc
+        except TimeoutError as exc:
+            raise AsrError("语音识别超时，请重试", 504) from exc
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            raise AsrError("语音识别失败，请重试") from exc
+    if payload is None:
+        raise AsrError("语音识别失败，请重试")
     text = payload.get("text") if isinstance(payload, dict) else None
     if not isinstance(text, str) or not text.strip():
-        return None
+        raise AsrError("没有识别到语音，请再说一次", 422)
     return {"text": text.strip()}
 
 
@@ -144,6 +227,7 @@ def speak(text: str) -> dict | None:
             "Authorization": f"Bearer {key}",
             "Accept": "audio/mpeg",
             "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
         },
         method="POST",
     )

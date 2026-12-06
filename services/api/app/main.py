@@ -32,7 +32,7 @@ from .security import hash_password, verify_password
 
 logger = logging.getLogger("yiyayo.api")
 
-app = FastAPI(title="YiYaYo API", version="0.2.0")
+app = FastAPI(title="YiYaYo API", version="1.3.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -245,7 +245,7 @@ def health() -> dict:
     return {
         "ok": db != "down",
         "service": "yiyayo-api",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "db": db,
         "time": datetime.now(timezone.utc).isoformat(),
     }
@@ -527,7 +527,10 @@ def voice_transcribe(body: VoiceIn, user=Depends(get_user)) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     started = time.perf_counter()
-    result = voice.transcribe(audio, body.mime, body.language)
+    try:
+        result = voice.transcribe(audio, body.mime, body.language)
+    except voice.AsrError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
     if result is None:
         raise HTTPException(status_code=502, detail="asr provider failed")
     result["latency_ms"] = int((time.perf_counter() - started) * 1000)
