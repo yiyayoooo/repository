@@ -11,3 +11,6 @@ data/*.db
 services/api/data/
 *.tsbuildinfo
 .pytest_cache/
+playwright-report/
+test-results/
+blob-report/

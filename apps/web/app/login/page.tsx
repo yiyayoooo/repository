@@ -101,7 +101,7 @@ export default function LoginPage() {
         {user && !user.is_guest ? (
           <div>
             <div className="text-sm text-[var(--muted)]">当前账号</div>
-            <div className="font-display mt-1 text-2xl font-bold">{user.name}</div>
+            <div data-testid="auth-current-user" className="font-display mt-1 text-2xl font-bold">{user.name}</div>
             <div className="mt-1 text-sm text-[var(--muted)]">{user.email}</div>
             <div className="mt-5 grid grid-cols-3 gap-2 text-center">
               {[
@@ -118,7 +118,7 @@ export default function LoginPage() {
             <Link href="/learn" className="btn btn-primary mt-6 w-full">
               继续学习
             </Link>
-            <button onClick={logout} className="btn btn-ghost mt-3 w-full">
+            <button onClick={logout} data-testid="auth-logout" className="btn btn-ghost mt-3 w-full">
               退出登录
             </button>
           </div>
@@ -153,7 +153,7 @@ export default function LoginPage() {
             <button onClick={upgrade} disabled={busy} className="btn btn-accent mt-5 w-full disabled:opacity-50">
               {busy ? "绑定中…" : "绑定邮箱，保存进度"}
             </button>
-            <button onClick={logout} className="btn btn-ghost mt-3 w-full">
+            <button onClick={logout} data-testid="auth-logout" className="btn btn-ghost mt-3 w-full">
               退出，改用已有账号
             </button>
           </div>
@@ -164,6 +164,7 @@ export default function LoginPage() {
                 <button
                   key={item}
                   onClick={() => setMode(item)}
+                  data-testid={`auth-tab-${item}`}
                   className={`flex-1 rounded-full px-3 py-2 ${
                     mode === item ? "bg-[var(--ink)] text-[var(--paper)]" : "text-[var(--muted)]"
                   }`}
@@ -177,6 +178,7 @@ export default function LoginPage() {
                 <input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
+                  data-testid="auth-name"
                   placeholder="昵称（可选）"
                   className="w-full rounded-xl border border-[var(--line)] bg-white px-4 py-3 text-sm outline-none focus:border-[var(--ink)]"
                 />
@@ -184,6 +186,7 @@ export default function LoginPage() {
               <input
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                data-testid="auth-email"
                 placeholder="邮箱"
                 type="email"
                 className="w-full rounded-xl border border-[var(--line)] bg-white px-4 py-3 text-sm outline-none focus:border-[var(--ink)]"
@@ -191,6 +194,7 @@ export default function LoginPage() {
               <input
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                data-testid="auth-password"
                 placeholder="密码（至少 8 位）"
                 type="password"
                 className="w-full rounded-xl border border-[var(--line)] bg-white px-4 py-3 text-sm outline-none focus:border-[var(--ink)]"
@@ -203,7 +207,7 @@ export default function LoginPage() {
                 </div>
               )}
             </div>
-            <button onClick={submit} disabled={busy} className="btn btn-accent mt-5 w-full disabled:opacity-50">
+            <button onClick={submit} disabled={busy} data-testid="auth-submit" className="btn btn-accent mt-5 w-full disabled:opacity-50">
               {busy ? "处理中…" : mode === "register" ? "创建账号" : "登录"}
             </button>
             <button onClick={continueAsGuest} className="btn btn-ghost mt-3 w-full">
@@ -212,7 +216,7 @@ export default function LoginPage() {
           </div>
         )}
 
-        {message && <div className="mt-4 rounded-xl bg-[var(--paper-2)] px-4 py-3 text-sm">{message}</div>}
+        {message && <div data-testid="auth-message" className="mt-4 rounded-xl bg-[var(--paper-2)] px-4 py-3 text-sm">{message}</div>}
         <p className="mt-4 text-xs text-[var(--muted)]">
           演示环境不发送验证邮件；生产环境会加邮箱验证与找回密码。
         </p>

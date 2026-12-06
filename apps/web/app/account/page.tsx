@@ -55,7 +55,7 @@ export default function AccountPage() {
   }, []);
 
   return (
-    <div className="space-y-6 pt-4">
+    <div data-testid="account-page" className="space-y-6 pt-4">
       <div>
         <span className="chip">账号</span>
         <h1 className="font-display mt-4 text-3xl font-bold">账号与安全</h1>
@@ -208,7 +208,7 @@ function AccountPanel({ user }: { user: AuthUser }) {
           <div>
             <div className="text-sm text-[var(--muted)]">当前账号</div>
             <div className="font-display mt-1 text-3xl font-bold">{user.name}</div>
-            <div className="mt-1 text-sm text-[var(--muted)]">{user.email ?? "未绑定邮箱"}</div>
+            <div data-testid="account-email" className="mt-1 text-sm text-[var(--muted)]">{user.email ?? "未绑定邮箱"}</div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="chip">计划 · {planLabel[user.plan] ?? user.plan}</span>

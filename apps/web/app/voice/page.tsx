@@ -195,7 +195,7 @@ export default function VoicePage() {
   const canRecord = Boolean(status?.asr.configured);
 
   return (
-    <div className="mx-auto max-w-3xl pt-4">
+    <div data-testid="voice-page" className="mx-auto max-w-3xl pt-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-3xl font-bold">语音对话 POC</h1>
@@ -204,10 +204,10 @@ export default function VoicePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="chip">
+          <span data-testid="voice-asr-status" className="chip">
             ASR：{status?.asr.configured ? `服务端 ${status.asr.model}` : browserAsr ? "浏览器" : "不可用"}
           </span>
-          <span className="chip">
+          <span data-testid="voice-tts-status" className="chip">
             TTS：{status?.tts.configured ? `服务端 ${status.tts.model}` : "浏览器"}
           </span>
         </div>
@@ -288,6 +288,7 @@ export default function VoicePage() {
               onPointerLeave={stopRecording}
               onPointerCancel={stopRecording}
               disabled={!canRecord || busy || transcribing || done}
+              data-testid="voice-record"
               className={`btn shrink-0 px-5 ${recording ? "btn-accent" : "btn-ghost"} disabled:opacity-40`}
               title={canRecord ? "按住录音，松开发送" : "服务端 ASR 未配置"}
             >
@@ -296,6 +297,7 @@ export default function VoicePage() {
             {browserAsr && (
               <button
                 onClick={listening ? stopBrowserAsr : startBrowserAsr}
+                data-testid="voice-browser-asr"
                 className={`btn shrink-0 px-4 ${listening ? "btn-accent" : "btn-ghost"}`}
                 title="浏览器语音识别"
               >
@@ -319,7 +321,7 @@ export default function VoicePage() {
               发送
             </button>
           </div>
-          {notice && <div className="text-xs text-[var(--muted)]">{notice}</div>}
+          {notice && <div data-testid="voice-notice" className="text-xs text-[var(--muted)]">{notice}</div>}
         </div>
       </div>
 
