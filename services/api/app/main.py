@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from . import tutor_engine
-from . import mailer, observability, ratelimit, realtime, review, voice, voice_sessions
+from . import mailer, observability, ratelimit, realtime, reports, review, voice, voice_sessions
 from . import plan as daily_plan
 from .database import insert_returning_id
 from .db import (
@@ -810,6 +810,12 @@ def growth_today(user=Depends(get_user)) -> dict:
         "streak": user["streak"],
         "freeze_cards": user["freeze_cards"],
     }
+
+
+@app.get("/api/growth/weekly")
+def growth_weekly(user=Depends(get_user)) -> dict:
+    with get_db() as conn:
+        return reports.build_report(conn, user["id"], streak=user["streak"])
 
 
 @app.get("/api/growth/leaderboard")

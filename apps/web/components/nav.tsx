@@ -11,6 +11,7 @@ const links = [
   { href: "/exam", label: "模考", compact: true },
   { href: "/tutor", label: "陪练", compact: true },
   { href: "/voice", label: "语音", compact: true },
+  { href: "/report", label: "周报", compact: true },
   { href: "/leaderboard", label: "排行", compact: false },
   { href: "/pricing", label: "定价", compact: false },
   { href: "/admin", label: "后台", compact: false },

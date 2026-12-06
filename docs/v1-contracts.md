@@ -196,6 +196,28 @@ browser SpeechRecognition API or a textarea. Scoring combines keyword hit ratio
 Both types can be skipped; skipped activities are not included in the lesson
 score. Existing activity types are unchanged.
 
+## Weekly report (v1.5)
+
+`GET /api/growth/weekly` returns a UTC-day report for the authenticated user.
+Periods are rolling: `this_week` is today and the previous 6 days; `last_week`
+is the 7 days before that. Both period objects contain `start`, `end`,
+`lessons`, `answers`, `tutor_turns`, `xp`, `study_days`, `streak`,
+`weakest_track`, `weakest_track_name`, `weakest_track_avg`, and
+`weakest_track_attempts`.
+
+`study_days` counts days with any lesson, answer, tutor turn, or XP activity.
+`streak` is the longest consecutive active-day run inside that period;
+top-level `streak`/`current_streak` is the user's global streak.
+`weakest_track` is the track with the lowest average score among attempts in
+the period, or `null` when there are no scored attempts. `delta` compares this
+week minus last week for `lessons`, `answers`, `tutor_turns`, `xp`, and
+`study_days`. Empty periods return zeros, `has_data: false`, and a Chinese
+`message` instead of an error.
+
+`/report` renders the comparison and draws a 1080×1350 share card with the
+Canvas 2D API; the download button uses `canvas.toBlob()` and a local blob URL,
+so no external image service is involved.
+
 ## LiveKit voice agent (v1.4)
 
 `POST /api/realtime/token` returns `url`, `token`, `room`, `identity`,

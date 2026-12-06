@@ -94,6 +94,7 @@ Compose 内置 Postgres 17、API 健康检查、管理员种子账号。
 | 订阅 | Free / Plus / Pro，演示环境不扣费 |
 | 后台 | 运营看板 + 课程内容管理（`/admin`、`/admin/content`） |
 | 语音 POC | `/voice`：录音上传或 LiveKit 实时对话；Groq ASR（`whisper-large-v3-turbo`）→ 陪练 → TTS，分段延迟；未配置时用浏览器语音 |
+| 学习周报 | `/report`：最近 7 天与上一个 7 天对比（课程 / 答题 / XP / 学习天数 / 连续天数 / 薄弱轨道），Canvas 生成 PNG 分享卡 |
 
 ## API
 
@@ -123,6 +124,7 @@ GET  /api/voice/sessions?limit=     当前用户的语音会话
 GET  /api/realtime/status           LiveKit 配置状态
 POST /api/realtime/token            → LiveKit token + room + api_token
 GET  /api/growth/today
+GET  /api/growth/weekly            最近 7 天 / 上一个 7 天周报
 GET  /api/growth/leaderboard
 POST /api/exams                     {track, count?}
 GET  /api/exams/{id}
