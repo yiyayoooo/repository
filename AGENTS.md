@@ -33,6 +33,7 @@ cd apps/web && npm run build
 - `services/api/app/ratelimit.py`：单实例内存滑动窗口，`allow(key, limit, window)`。
 - `services/api/app/llm.py`：OpenAI 兼容陪练，未配置/失败返回 `None`，路由降级脚本。
 - `services/api/app/voice.py`：OpenAI 兼容 ASR/TTS，未配置/失败返回 `None`，前端退回浏览器语音。
+- `services/voice-local/server.py`：本地语音服务，faster-whisper + edge-tts，暴露 OpenAI 兼容接口。
 - `services/api/app/mailer.py`：演示返回 token；生产替换 SMTP。
 - `services/api/app/seed_data.py`：12 节课，课程是数据。
 - `apps/web/lib/api.ts`：主 API 客户端；`auth-api.ts`、`content-api.ts` 分别管账号与课程后台。
@@ -56,4 +57,5 @@ cd apps/web && npm run build
 - 迁移：`python scripts/migrate_sqlite_to_pg.py --source ... --target postgresql://...`，会重置序列。
 - 限流是进程内内存，多副本不共享。
 - 语音服务端变量：`VOICE_ASR_*`、`VOICE_TTS_*`；留空时 `/voice` 用浏览器 Web Speech。
+- 本地语音：`./scripts/voice-local.sh`（12002），首次 ASR 会下载 Whisper 模型；edge-tts 需要外网。
 - Docker Compose 已提供，但当前沙箱无 Docker 权限，未验证。
