@@ -74,6 +74,35 @@ export type GrowthToday = Today & {
   plan: DailyPlan;
 };
 
+export type WeeklyPeriod = {
+  start: string;
+  end: string;
+  lessons: number;
+  answers: number;
+  tutor_turns: number;
+  xp: number;
+  study_days: number;
+  streak: number;
+  weakest_track: string | null;
+  weakest_track_name: string | null;
+  weakest_track_avg: number | null;
+  weakest_track_attempts: number;
+};
+
+export type WeeklyReport = {
+  generated_at: string;
+  period_days: number;
+  range: { this_week: { start: string; end: string }; last_week: { start: string; end: string } };
+  this_week: WeeklyPeriod;
+  last_week: WeeklyPeriod;
+  delta: Record<"lessons" | "answers" | "tutor_turns" | "xp" | "study_days", number>;
+  has_data: boolean;
+  streak: number;
+  current_streak: number;
+  weakest_track: string | null;
+  message: string;
+};
+
 export type LeaderboardEntry = { id: number; name: string; xp: number };
 
 export type ExamQuestion = {
@@ -262,6 +291,7 @@ export const api = {
       { method: "POST", body: JSON.stringify({ persona, stage, text }) }
     ),
   growthToday: () => request<GrowthToday>("/api/growth/today"),
+  weeklyReport: () => request<WeeklyReport>("/api/growth/weekly"),
   leaderboard: () =>
     request<{ week_start: string; entries: LeaderboardEntry[]; me: LeaderboardEntry & { rank: number } }>(
       "/api/growth/leaderboard"
