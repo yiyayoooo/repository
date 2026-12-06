@@ -2,7 +2,7 @@
 
 成人英语学习产品：考研英语二 / 职场 / 旅游 / 日常四条轨道，AI 语音陪练，订阅制（Free / Plus / Pro）。
 
-当前是 **v1.3 Web 演示版 + v1.4 实时语音 Agent 服务**：账号硬化、PostgreSQL、内容后台、LLM 陪练、语音对话都已接入。`/voice` 的 ASR 默认走 Groq `whisper-large-v3-turbo`，TTS 按 `VOICE_TTS_*` 配置、未配置时用浏览器朗读；按 ASR / 对话 / TTS 分段记录延迟。`services/voice-agent` 提供 LiveKit 实时管线（VAD → Groq ASR → 陪练 → TTS），前端实时房间接入在 v1.4 后续 Issue。
+当前是 **v1.3 Web 演示版 + v1.4 实时语音**：账号硬化、PostgreSQL、内容后台、LLM 陪练、语音对话都已接入。`/voice` 的 ASR 默认走 Groq `whisper-large-v3-turbo`，TTS 按 `VOICE_TTS_*` 配置、未配置时用浏览器朗读；按 ASR / 对话 / TTS 分段记录延迟。`services/voice-agent` 提供 LiveKit 实时管线（VAD → Groq ASR → 陪练 → TTS），`/voice` 可直接进入实时房间，未配置或连接失败时自动回到录音上传。
 
 产品与架构规格在独立仓库 [`yiyayoooo/spec`](https://github.com/yiyayoooo/spec)，通过 git submodule 引用。
 
@@ -93,7 +93,7 @@ Compose 内置 Postgres 17、API 健康检查、管理员种子账号。
 | AI 陪练 | 3 个角色；配置 LLM 时走 OpenAI 兼容接口，失败自动降级脚本 |
 | 订阅 | Free / Plus / Pro，演示环境不扣费 |
 | 后台 | 运营看板 + 课程内容管理（`/admin`、`/admin/content`） |
-| 语音 POC | `/voice`：录音 → Groq ASR（`whisper-large-v3-turbo`）→ 陪练 → TTS，分段延迟；未配置时用浏览器语音 |
+| 语音 POC | `/voice`：录音上传或 LiveKit 实时对话；Groq ASR（`whisper-large-v3-turbo`）→ 陪练 → TTS，分段延迟；未配置时用浏览器语音 |
 
 ## API
 
@@ -118,6 +118,8 @@ POST /api/tutor/turn                {text, persona, stage} → source: llm|scrip
 GET  /api/voice/status               ASR / TTS 配置状态
 POST /api/voice/transcribe          {audio_base64, mime, language?}
 POST /api/voice/tts                 {text} → {audio_base64, mime, latency_ms}
+POST /api/voice/sessions            语音会话记录（实时房间 / 延迟 / 转写摘要）
+GET  /api/voice/sessions?limit=     当前用户的语音会话
 GET  /api/realtime/status           LiveKit 配置状态
 POST /api/realtime/token            → LiveKit token + room + api_token
 GET  /api/growth/today
@@ -207,13 +209,14 @@ python -m pytest services/voice-agent/tests -q
 - 本地语音默认 `tiny.en`，只覆盖英文；edge-tts 依赖外网。
 - 服务端语音未配置时，`/voice` 自动退回浏览器识别与朗读。
 - LiveKit 实时语音 Agent 需要 LiveKit、Groq、TTS 凭据；`docker compose --profile voice-agent up --build voice-agent` 启动，协议见 `docs/v1-contracts.md`。
-- `/voice` 仍走浏览器 Web Speech API（Chrome/Edge）；实时房间 UI 待接入 `services/voice-agent`。
+- `/voice` 实时模式需要浏览器麦克风权限；自动播放被拦截时页面提供「恢复声音」按钮。LiveKit 未配置或连接失败时自动回到录音上传 / 浏览器语音。
+- 实时会话结束时把房间、轮次、分段延迟和转写摘要写入 `voice_sessions`；管理员看板聚合平均与 p95 延迟。
 - 支付为模拟切换，未接微信/支付宝/IAP/Stripe。
 - Docker Compose 已提供，当前沙箱无 Docker 权限，未实跑。
 
 ## 下一步
 
-1. 语音链路：ASR 已切 Groq；下一步接 LiveKit + 自建 SenseVoice / CosyVoice2，做流式首字延迟压测。
+1. 语音链路：ASR 已切 Groq，LiveKit 实时房间已接入；下一步接自建 SenseVoice / CosyVoice2，做流式首字延迟压测。
 2. Flutter App 复用同一套 API，先做学习 + 陪练。
 3. 支付与订阅对账，微信小程序只做推广与体验课。
 4. 内容侧接 Duolingo / 新概念 / BBC / 影视素材的授权与改写流程。

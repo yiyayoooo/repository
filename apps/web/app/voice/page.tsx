@@ -2,6 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, ensureUser } from "@/lib/api";
+import {
+  RealtimeVoiceSession,
+  type LatencyEvent,
+  type RealtimeStatus,
+  type TranscriptEvent,
+} from "@/lib/livekit";
 import { speak, stopSpeaking, useSpeechInput } from "@/lib/useSpeech";
 import { VoiceApiError, voiceApi, VoiceStatus } from "@/lib/voice-api";
 
@@ -13,6 +19,23 @@ const personas = [
 
 type Message = { role: "ai" | "user" | "tip"; text: string };
 type Latency = { asr: number; tutor: number; tts: number; total: number };
+type RealtimeInfo = {
+  room: string;
+  startedAt: string;
+  turns: number;
+  latencies: Latency[];
+  transcripts: string[];
+  error: string | null;
+  saved: boolean;
+};
+
+const realtimeLabels: Record<RealtimeStatus, string> = {
+  idle: "未连接",
+  connecting: "连接中…",
+  connected: "已连接",
+  reconnecting: "重连中…",
+  disconnected: "已断开",
+};
 
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -39,10 +62,18 @@ export default function VoicePage() {
   const [recording, setRecording] = useState(false);
   const [notice, setNotice] = useState("");
   const [latencies, setLatencies] = useState<Latency[]>([]);
+  const [realtime, setRealtime] = useState<RealtimeStatus>("idle");
+  const [realtimeConfigured, setRealtimeConfigured] = useState<boolean | null>(null);
+  const [muted, setMuted] = useState(false);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [realtimeError, setRealtimeError] = useState("");
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
+  const realtimeSession = useRef<RealtimeVoiceSession | null>(null);
+  const realtimeInfo = useRef<RealtimeInfo | null>(null);
+  const realtimeAttempt = useRef(0);
   const { supported: browserAsr, listening, start: startBrowserAsr, stop: stopBrowserAsr } =
     useSpeechInput((text) => {
       setInput(text);
@@ -60,6 +91,12 @@ export default function VoicePage() {
         if (alive) setStatus(null);
       }
       try {
+        const value = await voiceApi.realtimeStatus();
+        if (alive) setRealtimeConfigured(value.configured);
+      } catch {
+        if (alive) setRealtimeConfigured(false);
+      }
+      try {
         const res = await api.tutorStart("alex");
         if (!alive) return;
         setMessages([{ role: "ai", text: res.reply }]);
@@ -71,6 +108,10 @@ export default function VoicePage() {
     })();
     return () => {
       alive = false;
+      realtimeAttempt.current += 1;
+      void realtimeSession.current?.disconnect();
+      realtimeSession.current = null;
+      saveRealtimeSession(true);
       stopSpeaking();
       audioRef.current?.pause();
     };
@@ -80,8 +121,174 @@ export default function VoicePage() {
     bottom.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  const realtimeActive =
+    realtime === "connecting" || realtime === "connected" || realtime === "reconnecting";
+
+  function saveRealtimeSession(keepalive = false) {
+    const info = realtimeInfo.current;
+    if (!info || info.saved) return;
+    if (info.turns === 0 && !info.error) return;
+    info.saved = true;
+    const totals = info.latencies.reduce(
+      (acc, row) => ({
+        asr: acc.asr + row.asr,
+        tutor: acc.tutor + row.tutor,
+        tts: acc.tts + row.tts,
+        total: acc.total + row.total,
+      }),
+      { asr: 0, tutor: 0, tts: 0, total: 0 }
+    );
+    void voiceApi
+      .createSession(
+        {
+          room: info.room,
+          started_at: info.startedAt,
+          ended_at: new Date().toISOString(),
+          turns: info.turns,
+          asr_ms: totals.asr,
+          llm_ms: totals.tutor,
+          tts_ms: totals.tts,
+          total_ms: totals.total,
+          error: info.error || undefined,
+          transcript: info.transcripts.join(" ").slice(0, 500) || undefined,
+        },
+        keepalive
+      )
+      .catch(() => undefined);
+  }
+
+  function handleRealtimeTranscript(event: TranscriptEvent) {
+    if (!event.final) return;
+    const info = realtimeInfo.current;
+    if (info) {
+      info.transcripts.push(event.text);
+      if (event.role === "assistant") info.turns += 1;
+    }
+    setMessages((prev) => [
+      ...prev,
+      { role: event.role === "user" ? "user" : "ai", text: event.text },
+    ]);
+  }
+
+  function handleRealtimeLatency(event: LatencyEvent) {
+    const row = {
+      asr: event.asr_ms,
+      tutor: event.tutor_ms,
+      tts: event.tts_ms,
+      total: event.total_ms,
+    };
+    realtimeInfo.current?.latencies.push(row);
+    setLatencies((prev) => [row, ...prev].slice(0, 5));
+  }
+
+  function realtimeFailure(error: unknown): string {
+    if (error instanceof VoiceApiError) {
+      if (error.status === 503) return "实时语音未配置";
+      if (error.status === 401) return "登录已过期，请刷新页面";
+      return error.message;
+    }
+    return "实时语音连接失败";
+  }
+
+  async function startRealtime() {
+    if (realtimeActive || busy) return;
+    const attempt = ++realtimeAttempt.current;
+    setRealtimeError("");
+    setAudioBlocked(false);
+    setRealtime("connecting");
+    setNotice("");
+    try {
+      const token = await voiceApi.realtimeToken();
+      if (attempt !== realtimeAttempt.current) return;
+      realtimeInfo.current = {
+        room: token.room,
+        startedAt: new Date().toISOString(),
+        turns: 0,
+        latencies: [],
+        transcripts: [],
+        error: null,
+        saved: false,
+      };
+      const session = new RealtimeVoiceSession({
+        onStatus: (status) => {
+          setRealtime(status);
+          if (status === "disconnected") {
+            setMuted(false);
+            setAudioBlocked(false);
+            saveRealtimeSession();
+            setNotice("实时对话已断开，可重连或继续录音上传。");
+          }
+        },
+        onTranscript: handleRealtimeTranscript,
+        onLatency: handleRealtimeLatency,
+        onAudioBlocked: () => {
+          setAudioBlocked(true);
+          setNotice("浏览器阻止了自动播放，点「恢复声音」继续。");
+        },
+        onError: (message) => {
+          setRealtimeError(message);
+          setNotice(message);
+        },
+      });
+      realtimeSession.current = session;
+      await session.connect(token);
+      if (attempt !== realtimeAttempt.current) {
+        await session.disconnect();
+        return;
+      }
+      setMuted(false);
+      setNotice("实时对话已连接，直接说英语即可。");
+    } catch (error) {
+      if (attempt !== realtimeAttempt.current) return;
+      const detail = realtimeFailure(error);
+      const session = realtimeSession.current;
+      realtimeSession.current = null;
+      await session?.disconnect();
+      if (realtimeInfo.current) {
+        realtimeInfo.current.error = detail;
+        saveRealtimeSession();
+      }
+      setRealtime("disconnected");
+      setRealtimeError(detail);
+      setNotice(`${detail}，已回到录音上传模式。`);
+    }
+  }
+
+  async function stopRealtime() {
+    realtimeAttempt.current += 1;
+    const session = realtimeSession.current;
+    realtimeSession.current = null;
+    await session?.disconnect();
+    setRealtime("disconnected");
+    setMuted(false);
+    setAudioBlocked(false);
+    saveRealtimeSession();
+    setNotice("实时对话已结束，可继续录音上传。");
+  }
+
+  async function toggleMute() {
+    if (!realtimeSession.current) return;
+    const next = !muted;
+    try {
+      await realtimeSession.current.setMuted(next);
+      setMuted(next);
+    } catch {
+      setRealtimeError("麦克风状态切换失败，请重试。");
+    }
+  }
+
+  async function resumeAudio() {
+    const ok = await realtimeSession.current?.resumeAudio();
+    if (ok) {
+      setAudioBlocked(false);
+      setNotice("声音已恢复。");
+    } else {
+      setNotice("仍未获得播放权限，请再点一次「恢复声音」。");
+    }
+  }
+
   async function startConversation(id: string) {
-    if (busy) return;
+    if (busy || realtimeActive) return;
     setBusy(true);
     try {
       const res = await api.tutorStart(id);
@@ -100,7 +307,7 @@ export default function VoicePage() {
 
   async function runTurn(text: string, startedAt: number, asrMs: number) {
     const clean = text.trim();
-    if (!clean || busy || done) return;
+    if (!clean || busy || done || realtimeActive) return;
     setInput("");
     setNotice("");
     setMessages((prev) => [...prev, { role: "user", text: clean }]);
@@ -157,7 +364,7 @@ export default function VoicePage() {
   }
 
   async function startRecording() {
-    if (!status?.asr.configured || recording || busy || done) return;
+    if (!status?.asr.configured || recording || busy || done || realtimeActive) return;
     if (!navigator.mediaDevices || typeof MediaRecorder === "undefined") {
       setNotice("当前浏览器不支持录音，请用文字输入。");
       return;
@@ -218,7 +425,7 @@ export default function VoicePage() {
           <button
             key={item.id}
             onClick={() => startConversation(item.id)}
-            disabled={busy}
+            disabled={busy || realtimeActive}
             className={`card p-4 text-left transition hover:-translate-y-0.5 disabled:opacity-50 ${
               started && persona === item.id ? "ring-2 ring-[var(--ink)]" : ""
             }`}
@@ -237,6 +444,69 @@ export default function VoicePage() {
             </div>
           </button>
         ))}
+      </div>
+
+      <div className="card mt-5 p-5" data-testid="voice-realtime">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold">实时对话</h2>
+            <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
+              LiveKit 双向语音，可随时打断；服务端未配置或连接失败时自动回到下面的录音上传。
+            </p>
+            {realtimeConfigured === false && (
+              <p className="mt-1 text-xs text-[var(--muted)]">当前未配置 LiveKit，点击会回退到录音模式。</p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              data-testid="voice-realtime-status"
+              className={`chip ${realtime === "connected" ? "bg-[var(--accent)]/10 text-[var(--accent)]" : ""}`}
+            >
+              实时：{realtimeLabels[realtime]}
+            </span>
+            {realtimeActive ? (
+              <>
+                <button
+                  onClick={toggleMute}
+                  data-testid="voice-realtime-mute"
+                  className="btn btn-ghost"
+                >
+                  {muted ? "取消静音" : "静音"}
+                </button>
+                <button
+                  onClick={stopRealtime}
+                  data-testid="voice-realtime-hangup"
+                  className="btn btn-ghost"
+                >
+                  挂断
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={startRealtime}
+                disabled={busy}
+                data-testid="voice-realtime-start"
+                className="btn btn-accent"
+              >
+                实时对话
+              </button>
+            )}
+          </div>
+        </div>
+        {audioBlocked && (
+          <button
+            onClick={resumeAudio}
+            data-testid="voice-realtime-resume"
+            className="btn btn-accent mt-3 w-full sm:w-auto"
+          >
+            点击恢复声音
+          </button>
+        )}
+        {realtimeError && (
+          <p data-testid="voice-realtime-error" className="mt-2 text-xs text-[var(--muted)]">
+            {realtimeError}
+          </p>
+        )}
       </div>
 
       <div className="card mt-6 overflow-hidden">
@@ -287,7 +557,7 @@ export default function VoicePage() {
               onPointerUp={stopRecording}
               onPointerLeave={stopRecording}
               onPointerCancel={stopRecording}
-              disabled={!canRecord || busy || transcribing || done}
+              disabled={!canRecord || busy || transcribing || done || realtimeActive}
               data-testid="voice-record"
               className={`btn shrink-0 px-5 ${recording ? "btn-accent" : "btn-ghost"} disabled:opacity-40`}
               title={canRecord ? "按住录音，松开发送" : "服务端 ASR 未配置"}
@@ -299,6 +569,7 @@ export default function VoicePage() {
                 onClick={listening ? stopBrowserAsr : startBrowserAsr}
                 data-testid="voice-browser-asr"
                 className={`btn shrink-0 px-4 ${listening ? "btn-accent" : "btn-ghost"}`}
+                disabled={realtimeActive}
                 title="浏览器语音识别"
               >
                 {listening ? "■" : "🌐"}
@@ -311,11 +582,12 @@ export default function VoicePage() {
                 if (event.key === "Enter") runTurn(input, performance.now(), 0);
               }}
               placeholder={canRecord ? "也可以直接打字" : "服务端 ASR 未配置，先打字或用浏览器语音"}
-              className="w-full rounded-xl border border-[var(--line)] bg-white px-4 py-3 text-sm outline-none focus:border-[var(--ink)]"
+              disabled={realtimeActive}
+              className="w-full rounded-xl border border-[var(--line)] bg-white px-4 py-3 text-sm outline-none focus:border-[var(--ink)] disabled:opacity-50"
             />
             <button
               onClick={() => runTurn(input, performance.now(), 0)}
-              disabled={busy || !input.trim() || done}
+              disabled={busy || !input.trim() || done || realtimeActive}
               className="btn btn-accent shrink-0 disabled:opacity-50"
             >
               发送
@@ -360,7 +632,7 @@ export default function VoicePage() {
         ASR 默认用 Groq `whisper-large-v3-turbo`（设置 `GROQ_API_KEY`），可用 `VOICE_ASR_URL` /
         `VOICE_ASR_KEY` / `VOICE_ASR_MODEL` 覆盖；TTS 通过 `VOICE_TTS_URL` / `VOICE_TTS_KEY` /
         `VOICE_TTS_MODEL` / `VOICE_TTS_VOICE` 配置。接口兼容 OpenAI `audio/transcriptions` 与
-        `audio/speech`。下一阶段接 LiveKit 实时流与自建 SenseVoice / CosyVoice2。
+        `audio/speech`。实时模式通过 LiveKit 连接语音 Agent；未配置或连接失败时自动回到录音上传。
       </div>
     </div>
   );

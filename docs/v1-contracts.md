@@ -110,6 +110,56 @@ the browser speech fallback.
 `api_token` is a separate 1-hour API bearer token for the voice agent. The API
 secret is never returned. Unconfigured LiveKit returns `503`.
 
+## Voice sessions (v1.4)
+
+`POST /api/voice/sessions` records one realtime conversation for the authenticated
+user. Body:
+
+```json
+{
+  "room": "yiyayo-2-...",
+  "started_at": "2026-01-01T10:00:00+00:00",
+  "ended_at": "2026-01-01T10:05:00+00:00",
+  "turns": 4,
+  "asr_ms": 420,
+  "llm_ms": 610,
+  "tts_ms": 180,
+  "total_ms": 1210,
+  "error": null,
+  "transcript": "Hello, I want to practice English."
+}
+```
+
+Only `room` is required. Missing `started_at` defaults to server time; missing
+`ended_at` stays `null`. The server clips `room` to 200 characters, `transcript`
+to 500, `error` to 300, `turns` to 0..10000, and each latency to
+0..86,400,000 ms. `id` is `vs_<random>` and responses are
+`{"session": {...}}`.
+
+`GET /api/voice/sessions?limit=20` returns
+`{"sessions": [...]}` for the current user only, newest first. `limit` is
+clamped to 1..100.
+
+`GET /api/admin/stats` adds `voice_sessions` (total count) and
+`voice: {sessions, avg_ms, p95_ms}`, where `avg_ms` and `p95_ms` each contain
+`asr_ms`, `llm_ms`, `tts_ms`, and `total_ms`. Averages are rounded to the
+nearest millisecond; p95 uses the nearest-rank method over all stored sessions.
+
+## LiveKit client (v1.4)
+
+`/voice` obtains a token from `POST /api/realtime/token`, connects with
+`livekit-client`, publishes the microphone, and plays subscribed Agent audio.
+The page shows `未连接 / 连接中 / 已连接 / 重连中 / 已断开`, supports mute and
+hang-up, and re-publishes the auth data message after reconnect. If the token
+endpoint returns `503` or the room connection fails, the page keeps the existing
+recording-upload flow available and shows the reason. If browser autoplay is
+blocked, `Room.canPlaybackAudio` triggers a visible "点击恢复声音" button that
+calls `Room.startAudio()` from a user gesture.
+
+On hang-up or an unexpected disconnect, the client posts a `voice_sessions`
+record with the room, start/end time, turn count, summed segment latencies, and
+a short transcript summary. Zero-turn sessions without an error are not posted.
+
 ## Observability (Platform)
 
 Every response carries `X-Request-ID`; a valid client-supplied value is
