@@ -9,3 +9,5 @@ data/*.db
 .DS_Store
 
 services/api/data/
+*.tsbuildinfo
+.pytest_cache/

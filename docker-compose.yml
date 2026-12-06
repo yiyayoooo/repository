@@ -1,0 +1,21 @@
+services:
+  api:
+    build: ./services/api
+    environment:
+      YIYAYO_DB: /app/data/yiyayo.db
+    volumes:
+      - api-data:/app/data
+    ports:
+      - "12001:12001"
+
+  web:
+    build: ./apps/web
+    environment:
+      API_URL: http://api:12001
+    depends_on:
+      - api
+    ports:
+      - "12000:12000"
+
+volumes:
+  api-data:

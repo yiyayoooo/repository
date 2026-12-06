@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, ensureUser } from "@/lib/api";
+import { speak, stopSpeaking, useSpeechInput } from "@/lib/useSpeech";
 
 const personas = [
   { id: "sam", name: "Sam", role: "复试考官", desc: "考研复试 / 雅思 Part 3", color: "#d9481c" },
@@ -19,10 +20,15 @@ export default function TutorPage() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
+  const [autoSpeak, setAutoSpeak] = useState(true);
   const bottom = useRef<HTMLDivElement>(null);
+  const { supported: micSupported, listening, start: startMic, stop: stopMic } = useSpeechInput((text) =>
+    setInput(text)
+  );
 
   useEffect(() => {
     ensureUser().catch(() => undefined);
+    return () => stopSpeaking();
   }, []);
 
   useEffect(() => {
@@ -38,6 +44,7 @@ export default function TutorPage() {
       setStage(res.stage);
       setDone(false);
       setStarted(true);
+      if (autoSpeak) speak(res.reply);
     } finally {
       setBusy(false);
     }
@@ -58,6 +65,7 @@ export default function TutorPage() {
         return next;
       });
       setDone(res.done);
+      if (autoSpeak) speak(res.reply);
     } catch {
       setMessages((prev) => [...prev, { role: "tip", text: "网络开了个小差，再发一次试试。" }]);
     } finally {
@@ -74,7 +82,18 @@ export default function TutorPage() {
           <h1 className="font-display text-3xl font-bold">AI 陪练</h1>
           <p className="mt-1 text-sm text-[var(--muted)]">选一个角色，直接开口。演示版为文字对话，语音在 App 内。</p>
         </div>
-        <span className="chip">单轮最多 2 处纠错</span>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              setAutoSpeak((value) => !value);
+              if (autoSpeak) stopSpeaking();
+            }}
+            className={`chip ${autoSpeak ? "border-[var(--ink)] text-[var(--ink)]" : ""}`}
+          >
+            {autoSpeak ? "自动朗读：开" : "自动朗读：关"}
+          </button>
+          <span className="chip">单轮最多 2 处纠错</span>
+        </div>
       </div>
 
       <div className="mt-6 grid gap-3 sm:grid-cols-3">
@@ -130,9 +149,11 @@ export default function TutorPage() {
               ) : (
                 <div
                   key={i}
+                  onClick={() => m.role === "ai" && speak(m.text)}
+                  title={m.role === "ai" ? "点击朗读" : undefined}
                   className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm ${
                     m.role === "ai"
-                      ? "rounded-tl-sm bg-[var(--paper-2)]"
+                      ? "cursor-pointer rounded-tl-sm bg-[var(--paper-2)] hover:bg-[var(--paper)]"
                       : "ml-auto rounded-tr-sm bg-[var(--ink)] text-[var(--paper)]"
                   }`}
                 >
@@ -145,6 +166,15 @@ export default function TutorPage() {
 
           <div className="border-t border-[var(--line)] p-4">
             <div className="flex gap-2">
+              {micSupported && (
+                <button
+                  onClick={listening ? stopMic : startMic}
+                  className={`btn shrink-0 px-4 ${listening ? "btn-accent" : "btn-ghost"}`}
+                  title={listening ? "停止录音" : "语音输入"}
+                >
+                  {listening ? "■" : "🎤"}
+                </button>
+              )}
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}

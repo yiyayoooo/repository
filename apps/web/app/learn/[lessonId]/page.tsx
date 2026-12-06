@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { api, ensureUser, Lesson, notifyUserChanged } from "@/lib/api";
+import { useSpeechInput } from "@/lib/useSpeech";
 
 type Feedback = { correct: boolean; score: number; expected: string; explain: string };
 
@@ -28,6 +29,9 @@ export default function LessonPage() {
   const [finished, setFinished] = useState<null | { xp: number; streak: number; score: number }>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const { supported: micSupported, listening, start: startMic, stop: stopMic } = useSpeechInput((text) =>
+    setRetell(text)
+  );
 
   useEffect(() => {
     ensureUser().catch(() => undefined);
@@ -213,14 +217,25 @@ export default function LessonPage() {
         )}
 
         {activity.type === "retell" && (
+          <div>
+            {micSupported && (
+              <button
+                onClick={listening ? stopMic : startMic}
+                disabled={!!feedback}
+                className={`btn mb-2 px-4 py-2 text-sm ${listening ? "btn-accent" : "btn-ghost"}`}
+              >
+                {listening ? "■ 停止录音" : "🎤 语音作答"}
+              </button>
+            )}
           <textarea
             value={retell}
             onChange={(e) => setRetell(e.target.value)}
             disabled={!!feedback}
             rows={4}
             placeholder="用英语写下来（语音版将在 App 内提供）"
-            className="mt-6 w-full rounded-xl border border-[var(--line)] bg-white px-4 py-3 outline-none focus:border-[var(--ink)]"
+            className="mt-2 w-full rounded-xl border border-[var(--line)] bg-white px-4 py-3 outline-none focus:border-[var(--ink)]"
           />
+          </div>
         )}
 
         {feedback && (

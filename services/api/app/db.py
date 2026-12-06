@@ -8,22 +8,13 @@ from pathlib import Path
 DB_PATH = Path(os.environ.get("YIYAYO_DB", Path(__file__).resolve().parents[1] / "data" / "yiyayo.db"))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-
-@contextmanager
-def get_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    try:
-        yield conn
-        conn.commit()
-    finally:
-        conn.close()
-
-
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
+  email TEXT,
+  password_hash TEXT,
+  is_guest INTEGER NOT NULL DEFAULT 1,
   region TEXT NOT NULL DEFAULT 'CN',
   cefr TEXT NOT NULL DEFAULT 'B1',
   goal TEXT NOT NULL DEFAULT 'kaoyan',
@@ -31,12 +22,15 @@ CREATE TABLE IF NOT EXISTS users (
   xp INTEGER NOT NULL DEFAULT 0,
   streak INTEGER NOT NULL DEFAULT 0,
   last_study TEXT,
+  freeze_cards INTEGER NOT NULL DEFAULT 1,
+  freeze_week TEXT,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS tokens (
   token TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  expires_at TEXT
 );
 CREATE TABLE IF NOT EXISTS lessons (
   id TEXT PRIMARY KEY,
@@ -73,12 +67,66 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   started_at TEXT NOT NULL,
   expires_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS daily_activity (
+  user_id INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  lessons INTEGER NOT NULL DEFAULT 0,
+  answers INTEGER NOT NULL DEFAULT 0,
+  tutor_turns INTEGER NOT NULL DEFAULT 0,
+  xp INTEGER NOT NULL DEFAULT 0,
+  bonus_lessons INTEGER NOT NULL DEFAULT 0,
+  bonus_answers INTEGER NOT NULL DEFAULT 0,
+  bonus_tutor INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, day)
+);
+CREATE TABLE IF NOT EXISTS exams (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  track TEXT NOT NULL,
+  questions TEXT NOT NULL,
+  answers TEXT,
+  correct INTEGER,
+  total INTEGER NOT NULL,
+  score INTEGER,
+  created_at TEXT NOT NULL,
+  submitted_at TEXT
+);
 """
+
+MIGRATIONS = [
+    "ALTER TABLE users ADD COLUMN email TEXT",
+    "ALTER TABLE users ADD COLUMN password_hash TEXT",
+    "ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE users ADD COLUMN freeze_cards INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE users ADD COLUMN freeze_week TEXT",
+    "ALTER TABLE tokens ADD COLUMN expires_at TEXT",
+]
+
+BONUS_XP = 10
+
+
+@contextmanager
+def get_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
     with get_db() as conn:
         conn.executescript(SCHEMA)
+        for statement in MIGRATIONS:
+            try:
+                conn.execute(statement)
+            except sqlite3.OperationalError:
+                pass
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL"
+        )
         if conn.execute("SELECT COUNT(*) AS c FROM lessons").fetchone()["c"] == 0:
             from .seed_data import LESSONS
 
@@ -104,16 +152,96 @@ def today() -> date:
     return datetime.utcnow().date()
 
 
+def today_str() -> str:
+    return today().isoformat()
+
+
+def week_key(day: date | None = None) -> str:
+    value = day or today()
+    iso = value.isocalendar()
+    return f"{iso.year}-W{iso.week:02d}"
+
+
 def touch_streak(conn: sqlite3.Connection, user_id: int) -> int:
-    row = conn.execute("SELECT streak, last_study FROM users WHERE id = ?", (user_id,)).fetchone()
+    row = conn.execute(
+        "SELECT streak, last_study, freeze_cards, freeze_week FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
     if not row:
         return 0
     streak = row["streak"]
     last = row["last_study"]
-    today_str = today().isoformat()
-    if last == today_str:
+    cards = row["freeze_cards"]
+    used_week = row["freeze_week"]
+    current = today()
+    if last == current.isoformat():
         return streak
-    yesterday = (today() - timedelta(days=1)).isoformat()
-    streak = streak + 1 if last == yesterday else 1
-    conn.execute("UPDATE users SET streak = ?, last_study = ? WHERE id = ?", (streak, today_str, user_id))
+
+    gap = None
+    if last:
+        gap = (current - date.fromisoformat(last)).days
+
+    if gap in (None, 1):
+        streak += 1
+    elif gap == 2 and cards > 0 and used_week != week_key(current):
+        streak += 1
+        cards -= 1
+        used_week = week_key(current)
+    else:
+        streak = 1
+
+    conn.execute(
+        "UPDATE users SET streak = ?, last_study = ?, freeze_cards = ?, freeze_week = ? WHERE id = ?",
+        (streak, current.isoformat(), cards, used_week, user_id),
+    )
     return streak
+
+
+def record_activity(
+    conn: sqlite3.Connection,
+    user_id: int,
+    *,
+    lessons: int = 0,
+    answers: int = 0,
+    tutor_turns: int = 0,
+    xp: int = 0,
+) -> sqlite3.Row:
+    day = today_str()
+    conn.execute(
+        "INSERT INTO daily_activity (user_id, day) VALUES (?, ?) ON CONFLICT(user_id, day) DO NOTHING",
+        (user_id, day),
+    )
+    conn.execute(
+        "UPDATE daily_activity SET lessons = lessons + ?, answers = answers + ?,"
+        " tutor_turns = tutor_turns + ?, xp = xp + ? WHERE user_id = ? AND day = ?",
+        (lessons, answers, tutor_turns, xp, user_id, day),
+    )
+    return conn.execute(
+        "SELECT * FROM daily_activity WHERE user_id = ? AND day = ?", (user_id, day)
+    ).fetchone()
+
+
+def award_bonuses(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row:
+    row = record_activity(conn, user_id)
+    day = today_str()
+    bonus = 0
+    if row["lessons"] >= 1 and not row["bonus_lessons"]:
+        bonus += BONUS_XP
+        conn.execute("UPDATE daily_activity SET bonus_lessons = 1 WHERE user_id = ? AND day = ?", (user_id, day))
+    if row["answers"] >= 10 and not row["bonus_answers"]:
+        bonus += BONUS_XP
+        conn.execute("UPDATE daily_activity SET bonus_answers = 1 WHERE user_id = ? AND day = ?", (user_id, day))
+    if row["tutor_turns"] >= 1 and not row["bonus_tutor"]:
+        bonus += BONUS_XP
+        conn.execute("UPDATE daily_activity SET bonus_tutor = 1 WHERE user_id = ? AND day = ?", (user_id, day))
+    if bonus:
+        conn.execute("UPDATE users SET xp = xp + ? WHERE id = ?", (bonus, user_id))
+        conn.execute("UPDATE daily_activity SET xp = xp + ? WHERE user_id = ? AND day = ?", (bonus, user_id, day))
+    return record_activity(conn, user_id)
+
+
+def daily_tasks(row: sqlite3.Row) -> list[dict]:
+    return [
+        {"id": "lesson", "label": "完成 1 节课", "done": row["lessons"] >= 1, "progress": min(row["lessons"], 1), "target": 1},
+        {"id": "answers", "label": "完成 10 次作答", "done": row["answers"] >= 10, "progress": min(row["answers"], 10), "target": 10},
+        {"id": "tutor", "label": "和 AI 练 1 轮", "done": row["tutor_turns"] >= 1, "progress": min(row["tutor_turns"], 1), "target": 1},
+    ]

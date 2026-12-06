@@ -2,25 +2,27 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { api, ensureUser, LessonSummary, Track, User } from "@/lib/api";
+import { api, ensureUser, GrowthToday, LessonSummary, Track, User } from "@/lib/api";
 
 export default function LearnPage() {
   const [user, setUser] = useState<User | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [lessons, setLessons] = useState<LessonSummary[]>([]);
   const [completed, setCompleted] = useState<Set<string>>(new Set());
+  const [growth, setGrowth] = useState<GrowthToday | null>(null);
   const [active, setActive] = useState("kaoyan");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const track = new URLSearchParams(window.location.search).get("track");
     if (track) setActive(track);
-    Promise.all([ensureUser(), api.tracks(), api.lessons(), api.me()])
-      .then(([u, t, l, m]) => {
+    Promise.all([ensureUser(), api.tracks(), api.lessons(), api.me(), api.growthToday()])
+      .then(([u, t, l, m, g]) => {
         setUser(u);
         setTracks(t.tracks);
         setLessons(l.lessons);
         setCompleted(new Set(m.attempts.map((a) => a.lesson_id)));
+        setGrowth(g);
       })
       .catch(() => undefined)
       .finally(() => setLoading(false));
@@ -33,12 +35,12 @@ export default function LearnPage() {
 
   return (
     <div className="space-y-8 pt-4">
-      <section className="grid gap-4 sm:grid-cols-4">
-        <div className="card p-5 sm:col-span-2">
+      <section className="grid gap-4 md:grid-cols-3">
+        <div className="card p-5">
           <div className="text-sm text-[var(--muted)]">今天的学习</div>
           <div className="font-display mt-1 text-3xl font-bold">{user?.streak ?? 0} 天连续</div>
           <div className="mt-2 text-sm text-[var(--muted)]">
-            {completed.size} / {lessons.length} 节课已完成 · {user?.xp ?? 0} XP
+            {completed.size} / {lessons.length} 节课完成 · {user?.xp ?? 0} XP
           </div>
           <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-[var(--paper-2)]">
             <div
@@ -46,20 +48,53 @@ export default function LearnPage() {
               style={{ width: `${lessons.length ? (completed.size / lessons.length) * 100 : 0}%` }}
             />
           </div>
+          <div className="mt-3 text-xs text-[var(--muted)]">
+            冻结卡 {growth?.freeze_cards ?? 0} 张 · 漏学一天自动使用（每周最多 1 次）
+          </div>
         </div>
+
         <div className="card p-5">
-          <div className="text-sm text-[var(--muted)]">当前计划</div>
-          <div className="font-display mt-1 text-2xl font-bold capitalize">{user?.plan ?? "free"}</div>
-          <Link href="/pricing" className="mt-3 inline-block text-sm underline underline-offset-4">
-            管理订阅
+          <div className="flex items-center justify-between">
+            <div className="text-sm text-[var(--muted)]">今日任务</div>
+            <span className="text-xs text-[var(--muted)]">{growth?.xp ?? 0} XP</span>
+          </div>
+          <div className="mt-3 space-y-2">
+            {growth?.tasks.map((task) => (
+              <div key={task.id} className="flex items-center gap-2 text-sm">
+                <span
+                  className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] ${
+                    task.done ? "bg-[var(--green)] text-white" : "border border-[var(--line)] text-[var(--muted)]"
+                  }`}
+                >
+                  {task.done ? "✓" : ""}
+                </span>
+                <span className={task.done ? "text-[var(--muted)] line-through" : ""}>{task.label}</span>
+                <span className="ml-auto text-xs text-[var(--muted)]">
+                  {task.progress}/{task.target}
+                </span>
+              </div>
+            ))}
+          </div>
+          <Link href="/exam" className="mt-3 inline-block text-sm underline underline-offset-4">
+            去模考 →
           </Link>
         </div>
+
         <div className="card p-5">
-          <div className="text-sm text-[var(--muted)]">AI 对话</div>
-          <div className="font-display mt-1 text-2xl font-bold">3 个角色</div>
-          <Link href="/tutor" className="mt-3 inline-block text-sm underline underline-offset-4">
-            去练口语 →
-          </Link>
+          <div className="text-sm text-[var(--muted)]">本周</div>
+          <div className="font-display mt-1 text-3xl font-bold">{growth?.week_xp ?? 0} XP</div>
+          <div className="mt-2 text-sm text-[var(--muted)]">当前计划：{user?.plan ?? "free"}</div>
+          <div className="mt-3 flex flex-wrap gap-3 text-sm">
+            <Link href="/leaderboard" className="underline underline-offset-4">
+              周榜
+            </Link>
+            <Link href="/pricing" className="underline underline-offset-4">
+              管理订阅
+            </Link>
+            <Link href="/tutor" className="underline underline-offset-4">
+              去陪练
+            </Link>
+          </div>
         </div>
       </section>
 

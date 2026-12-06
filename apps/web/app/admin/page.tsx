@@ -3,14 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
-type Stats = {
-  users: number;
-  attempts: number;
-  avg_score: number;
-  plans: Record<string, number>;
-  lessons_by_track: Record<string, number>;
-  recent: { name: string; lesson_id: string; score: number; completed_at: string }[];
-};
+type Stats = Awaited<ReturnType<typeof api.adminStats>>;
 
 const trackName: Record<string, string> = {
   kaoyan: "考研英语二",
@@ -45,12 +38,14 @@ export default function AdminPage() {
         <span className="chip">只读视图</span>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
         {[
-          ["用户", stats.users],
+          ["总用户", stats.users],
+          ["注册", stats.registered],
+          ["今日活跃", stats.active_today],
           ["完成课时", stats.attempts],
+          ["模考", stats.exams],
           ["平均分", stats.avg_score],
-          ["付费用户", (stats.plans.plus ?? 0) + (stats.plans.pro ?? 0)],
         ].map(([label, value]) => (
           <div key={String(label)} className="card p-5">
             <div className="text-sm text-[var(--muted)]">{label}</div>
