@@ -26,7 +26,12 @@ def auth(token):
 
 
 def test_health(client):
-    assert client.get("/api/health").json()["version"] == "0.2.0"
+    import os
+
+    health = client.get("/api/health").json()
+    expected = "postgresql" if os.environ.get("DATABASE_URL", "").startswith("postgres") else "sqlite"
+    assert health["version"] == "1.0.0"
+    assert health["db"] == expected
 
 
 def test_guest_and_auth_required(client):

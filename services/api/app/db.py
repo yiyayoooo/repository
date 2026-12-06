@@ -1,139 +1,172 @@
 import json
-import os
 import sqlite3
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta
-from pathlib import Path
+from datetime import date, datetime, timezone
 
-DB_PATH = Path(os.environ.get("YIYAYO_DB", Path(__file__).resolve().parents[1] / "data" / "yiyayo.db"))
-DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  email TEXT,
-  password_hash TEXT,
-  is_guest INTEGER NOT NULL DEFAULT 1,
-  region TEXT NOT NULL DEFAULT 'CN',
-  cefr TEXT NOT NULL DEFAULT 'B1',
-  goal TEXT NOT NULL DEFAULT 'kaoyan',
-  plan TEXT NOT NULL DEFAULT 'free',
-  xp INTEGER NOT NULL DEFAULT 0,
-  streak INTEGER NOT NULL DEFAULT 0,
-  last_study TEXT,
-  freeze_cards INTEGER NOT NULL DEFAULT 1,
-  freeze_week TEXT,
-  created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS tokens (
-  token TEXT PRIMARY KEY,
-  user_id INTEGER NOT NULL,
-  created_at TEXT NOT NULL,
-  expires_at TEXT
-);
-CREATE TABLE IF NOT EXISTS lessons (
-  id TEXT PRIMARY KEY,
-  track TEXT NOT NULL,
-  title TEXT NOT NULL,
-  subtitle TEXT NOT NULL,
-  cefr TEXT NOT NULL,
-  minutes INTEGER NOT NULL,
-  sort INTEGER NOT NULL,
-  objectives TEXT NOT NULL,
-  activities TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS attempts (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL,
-  lesson_id TEXT NOT NULL,
-  score INTEGER NOT NULL,
-  xp INTEGER NOT NULL,
-  completed_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS tutor_sessions (
-  id TEXT PRIMARY KEY,
-  user_id INTEGER NOT NULL,
-  persona TEXT NOT NULL,
-  stage INTEGER NOT NULL DEFAULT 0,
-  history TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS subscriptions (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL,
-  plan TEXT NOT NULL,
-  status TEXT NOT NULL,
-  started_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS daily_activity (
-  user_id INTEGER NOT NULL,
-  day TEXT NOT NULL,
-  lessons INTEGER NOT NULL DEFAULT 0,
-  answers INTEGER NOT NULL DEFAULT 0,
-  tutor_turns INTEGER NOT NULL DEFAULT 0,
-  xp INTEGER NOT NULL DEFAULT 0,
-  bonus_lessons INTEGER NOT NULL DEFAULT 0,
-  bonus_answers INTEGER NOT NULL DEFAULT 0,
-  bonus_tutor INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (user_id, day)
-);
-CREATE TABLE IF NOT EXISTS exams (
-  id TEXT PRIMARY KEY,
-  user_id INTEGER NOT NULL,
-  track TEXT NOT NULL,
-  questions TEXT NOT NULL,
-  answers TEXT,
-  correct INTEGER,
-  total INTEGER NOT NULL,
-  score INTEGER,
-  created_at TEXT NOT NULL,
-  submitted_at TEXT
-);
-"""
-
-MIGRATIONS = [
-    "ALTER TABLE users ADD COLUMN email TEXT",
-    "ALTER TABLE users ADD COLUMN password_hash TEXT",
-    "ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 1",
-    "ALTER TABLE users ADD COLUMN freeze_cards INTEGER NOT NULL DEFAULT 1",
-    "ALTER TABLE users ADD COLUMN freeze_week TEXT",
-    "ALTER TABLE tokens ADD COLUMN expires_at TEXT",
-]
+from .database import add_column, connect, dialect_of, database_url
 
 BONUS_XP = 10
 
 
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _schema(dialect: str) -> list[str]:
+    pk = "SERIAL PRIMARY KEY" if dialect == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    return [
+        f"""CREATE TABLE IF NOT EXISTS users (
+          id {pk},
+          name TEXT NOT NULL,
+          email TEXT,
+          password_hash TEXT,
+          is_guest INTEGER NOT NULL DEFAULT 1,
+          region TEXT NOT NULL DEFAULT 'CN',
+          cefr TEXT NOT NULL DEFAULT 'B1',
+          goal TEXT NOT NULL DEFAULT 'kaoyan',
+          plan TEXT NOT NULL DEFAULT 'free',
+          role TEXT NOT NULL DEFAULT 'learner',
+          email_verified INTEGER NOT NULL DEFAULT 0,
+          xp INTEGER NOT NULL DEFAULT 0,
+          streak INTEGER NOT NULL DEFAULT 0,
+          last_study TEXT,
+          freeze_cards INTEGER NOT NULL DEFAULT 1,
+          freeze_week TEXT,
+          password_changed_at TEXT,
+          created_at TEXT NOT NULL
+        )""",
+        """CREATE TABLE IF NOT EXISTS tokens (
+          token TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          expires_at TEXT
+        )""",
+        """CREATE TABLE IF NOT EXISTS auth_tokens (
+          token TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          used_at TEXT,
+          created_at TEXT NOT NULL
+        )""",
+        """CREATE TABLE IF NOT EXISTS lessons (
+          id TEXT PRIMARY KEY,
+          track TEXT NOT NULL,
+          title TEXT NOT NULL,
+          subtitle TEXT NOT NULL,
+          cefr TEXT NOT NULL,
+          minutes INTEGER NOT NULL,
+          sort INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'published',
+          objectives TEXT NOT NULL,
+          activities TEXT NOT NULL,
+          updated_at TEXT
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS attempts (
+          id {pk},
+          user_id INTEGER NOT NULL,
+          lesson_id TEXT NOT NULL,
+          score INTEGER NOT NULL,
+          xp INTEGER NOT NULL,
+          completed_at TEXT NOT NULL
+        )""",
+        """CREATE TABLE IF NOT EXISTS tutor_sessions (
+          id TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          persona TEXT NOT NULL,
+          stage INTEGER NOT NULL DEFAULT 0,
+          history TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS subscriptions (
+          id {pk},
+          user_id INTEGER NOT NULL,
+          plan TEXT NOT NULL,
+          status TEXT NOT NULL,
+          started_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL
+        )""",
+        """CREATE TABLE IF NOT EXISTS daily_activity (
+          user_id INTEGER NOT NULL,
+          day TEXT NOT NULL,
+          lessons INTEGER NOT NULL DEFAULT 0,
+          answers INTEGER NOT NULL DEFAULT 0,
+          tutor_turns INTEGER NOT NULL DEFAULT 0,
+          xp INTEGER NOT NULL DEFAULT 0,
+          bonus_lessons INTEGER NOT NULL DEFAULT 0,
+          bonus_answers INTEGER NOT NULL DEFAULT 0,
+          bonus_tutor INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (user_id, day)
+        )""",
+        """CREATE TABLE IF NOT EXISTS exams (
+          id TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          track TEXT NOT NULL,
+          questions TEXT NOT NULL,
+          answers TEXT,
+          correct INTEGER,
+          total INTEGER NOT NULL,
+          score INTEGER,
+          created_at TEXT NOT NULL,
+          submitted_at TEXT
+        )""",
+    ]
+
+
+MIGRATIONS = [
+    ("users", "email", "TEXT"),
+    ("users", "password_hash", "TEXT"),
+    ("users", "is_guest", "INTEGER NOT NULL DEFAULT 1"),
+    ("users", "freeze_cards", "INTEGER NOT NULL DEFAULT 1"),
+    ("users", "freeze_week", "TEXT"),
+    ("users", "role", "TEXT NOT NULL DEFAULT 'learner'"),
+    ("users", "email_verified", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "password_changed_at", "TEXT"),
+    ("tokens", "expires_at", "TEXT"),
+    ("lessons", "status", "TEXT NOT NULL DEFAULT 'published'"),
+    ("lessons", "updated_at", "TEXT"),
+    ("daily_activity", "bonus_lessons", "INTEGER NOT NULL DEFAULT 0"),
+    ("daily_activity", "bonus_answers", "INTEGER NOT NULL DEFAULT 0"),
+    ("daily_activity", "bonus_tutor", "INTEGER NOT NULL DEFAULT 0"),
+]
+
+INDEXES = [
+    "CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS lessons_track_status ON lessons(track, status, sort)",
+    "CREATE INDEX IF NOT EXISTS attempts_user ON attempts(user_id)",
+    "CREATE INDEX IF NOT EXISTS daily_activity_day ON daily_activity(day)",
+]
+
+
 @contextmanager
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
+    conn = connect()
     try:
         yield conn
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
 
 def init_db() -> None:
     with get_db() as conn:
-        conn.executescript(SCHEMA)
-        for statement in MIGRATIONS:
-            try:
-                conn.execute(statement)
-            except sqlite3.OperationalError:
-                pass
-        conn.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL"
-        )
+        for statement in _schema(conn.dialect):
+            conn.execute(statement)
+        for table, column, ddl in MIGRATIONS:
+            add_column(conn, table, column, ddl)
+        for statement in INDEXES:
+            conn.execute(statement)
+
         if conn.execute("SELECT COUNT(*) AS c FROM lessons").fetchone()["c"] == 0:
             from .seed_data import LESSONS
 
             for lesson in LESSONS:
                 conn.execute(
-                    "INSERT INTO lessons (id, track, title, subtitle, cefr, minutes, sort, objectives, activities)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO lessons (id, track, title, subtitle, cefr, minutes, sort, status, objectives, activities, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?)",
                     (
                         lesson["id"],
                         lesson["track"],
@@ -144,12 +177,13 @@ def init_db() -> None:
                         lesson["sort"],
                         json.dumps(lesson["objectives"], ensure_ascii=False),
                         json.dumps(lesson["activities"], ensure_ascii=False),
+                        now_iso(),
                     ),
                 )
 
 
 def today() -> date:
-    return datetime.utcnow().date()
+    return datetime.now(timezone.utc).date()
 
 
 def today_str() -> str:
@@ -162,7 +196,7 @@ def week_key(day: date | None = None) -> str:
     return f"{iso.year}-W{iso.week:02d}"
 
 
-def touch_streak(conn: sqlite3.Connection, user_id: int) -> int:
+def touch_streak(conn, user_id: int) -> int:
     row = conn.execute(
         "SELECT streak, last_study, freeze_cards, freeze_week FROM users WHERE id = ?", (user_id,)
     ).fetchone()
@@ -196,15 +230,7 @@ def touch_streak(conn: sqlite3.Connection, user_id: int) -> int:
     return streak
 
 
-def record_activity(
-    conn: sqlite3.Connection,
-    user_id: int,
-    *,
-    lessons: int = 0,
-    answers: int = 0,
-    tutor_turns: int = 0,
-    xp: int = 0,
-) -> sqlite3.Row:
+def record_activity(conn, user_id: int, *, lessons: int = 0, answers: int = 0, tutor_turns: int = 0, xp: int = 0):
     day = today_str()
     conn.execute(
         "INSERT INTO daily_activity (user_id, day) VALUES (?, ?) ON CONFLICT(user_id, day) DO NOTHING",
@@ -220,7 +246,7 @@ def record_activity(
     ).fetchone()
 
 
-def award_bonuses(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row:
+def award_bonuses(conn, user_id: int):
     row = record_activity(conn, user_id)
     day = today_str()
     bonus = 0
@@ -239,9 +265,13 @@ def award_bonuses(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row:
     return record_activity(conn, user_id)
 
 
-def daily_tasks(row: sqlite3.Row) -> list[dict]:
+def daily_tasks(row) -> list[dict]:
     return [
         {"id": "lesson", "label": "完成 1 节课", "done": row["lessons"] >= 1, "progress": min(row["lessons"], 1), "target": 1},
         {"id": "answers", "label": "完成 10 次作答", "done": row["answers"] >= 10, "progress": min(row["answers"], 10), "target": 10},
         {"id": "tutor", "label": "和 AI 练 1 轮", "done": row["tutor_turns"] >= 1, "progress": min(row["tutor_turns"], 1), "target": 1},
     ]
+
+
+def db_info() -> dict:
+    return {"dialect": dialect_of(database_url()), "url": database_url().split("@")[-1]}

@@ -1,27 +1,36 @@
 import json
+import logging
+import os
 import random
 import re
 import secrets
+import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from . import tutor_engine
+from . import mailer, ratelimit
+from .database import insert_returning_id
 from .db import (
     award_bonuses,
     daily_tasks,
+    db_info,
     get_db,
     init_db,
+    now_iso,
     record_activity,
     today_str,
     touch_streak,
     week_key,
 )
 from .security import hash_password, verify_password
+
+logger = logging.getLogger("yiyayo.api")
 
 app = FastAPI(title="YiYaYo API", version="0.2.0")
 app.add_middleware(
@@ -130,6 +139,8 @@ def public_user(row) -> dict:
         "cefr": row["cefr"],
         "goal": row["goal"],
         "plan": row["plan"],
+        "role": row["role"],
+        "email_verified": bool(row["email_verified"]),
         "xp": row["xp"],
         "streak": row["streak"],
         "freeze_cards": row["freeze_cards"],
@@ -156,7 +167,7 @@ def get_user(token: str = Depends(get_token)) -> dict:
 
 def issue_token(conn, user_id: int) -> str:
     token = secrets.token_urlsafe(24)
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     conn.execute(
         "INSERT INTO tokens (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
         (token, user_id, now.isoformat(), (now + timedelta(days=30)).isoformat()),
@@ -164,13 +175,24 @@ def issue_token(conn, user_id: int) -> str:
     return token
 
 
-def create_user(conn, *, name: str, email: str | None, password_hash: str | None, is_guest: bool, goal: str, cefr: str) -> int:
-    cur = conn.execute(
-        "INSERT INTO users (name, email, password_hash, is_guest, region, cefr, goal, plan, created_at)"
-        " VALUES (?, ?, ?, ?, 'CN', ?, ?, 'free', ?)",
-        (name, email, password_hash, 1 if is_guest else 0, cefr, goal, datetime.utcnow().isoformat()),
+def create_user(
+    conn,
+    *,
+    name: str,
+    email: str | None,
+    password_hash: str | None,
+    is_guest: bool,
+    goal: str,
+    cefr: str,
+    role: str = "learner",
+    email_verified: int = 0,
+) -> int:
+    return insert_returning_id(
+        conn,
+        "INSERT INTO users (name, email, password_hash, is_guest, region, cefr, goal, plan, role, email_verified, created_at)"
+        " VALUES (?, ?, ?, ?, 'CN', ?, ?, 'free', ?, ?, ?)",
+        (name, email, password_hash, 1 if is_guest else 0, cefr, goal, role, email_verified, now_iso()),
     )
-    return cur.lastrowid
 
 
 def lesson_row(row) -> dict:
@@ -183,17 +205,40 @@ def lesson_row(row) -> dict:
         "minutes": row["minutes"],
         "objectives": json.loads(row["objectives"]),
         "activity_count": len(json.loads(row["activities"])),
+        "status": row["status"],
     }
 
 
 @app.on_event("startup")
 def startup() -> None:
     init_db()
+    seed_admin()
+
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    started = time.perf_counter()
+    response = await call_next(request)
+    elapsed = (time.perf_counter() - started) * 1000
+    logger.info("%s %s %s %.0fms", request.method, request.url.path, response.status_code, elapsed)
+    return response
 
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"ok": True, "service": "yiyayo-api", "version": "0.2.0", "time": datetime.utcnow().isoformat()}
+    try:
+        with get_db() as conn:
+            conn.execute("SELECT 1").fetchone()
+        db = db_info()["dialect"]
+    except Exception:
+        db = "down"
+    return {
+        "ok": db != "down",
+        "service": "yiyayo-api",
+        "version": "1.0.0",
+        "db": db,
+        "time": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 @app.post("/api/auth/register")
@@ -304,7 +349,8 @@ def me(user=Depends(get_user)) -> dict:
 def tracks() -> dict:
     with get_db() as conn:
         rows = conn.execute(
-            "SELECT track, COUNT(*) AS lessons FROM lessons GROUP BY track ORDER BY MIN(sort)"
+            "SELECT track, COUNT(*) AS lessons FROM lessons WHERE status = 'published'"
+            " GROUP BY track ORDER BY MIN(sort)"
         ).fetchall()
     meta = {
         "kaoyan": {"name": "考研英语二", "desc": "长难句、熟词僻义、复试口语", "color": "#e4572e"},
@@ -328,16 +374,22 @@ def tracks() -> dict:
 def lessons(track: str | None = None) -> dict:
     with get_db() as conn:
         if track:
-            rows = conn.execute("SELECT * FROM lessons WHERE track = ? ORDER BY sort", (track,)).fetchall()
+            rows = conn.execute(
+                "SELECT * FROM lessons WHERE track = ? AND status = 'published' ORDER BY sort", (track,)
+            ).fetchall()
         else:
-            rows = conn.execute("SELECT * FROM lessons ORDER BY track, sort").fetchall()
+            rows = conn.execute(
+                "SELECT * FROM lessons WHERE status = 'published' ORDER BY track, sort"
+            ).fetchall()
     return {"lessons": [lesson_row(r) for r in rows]}
 
 
 @app.get("/api/lessons/{lesson_id}")
 def lesson(lesson_id: str) -> dict:
     with get_db() as conn:
-        row = conn.execute("SELECT * FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM lessons WHERE id = ? AND status = 'published'", (lesson_id,)
+        ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="lesson not found")
     data = lesson_row(row)
@@ -410,7 +462,7 @@ def complete(lesson_id: str, body: CompleteIn, user=Depends(get_user)) -> dict:
         streak = touch_streak(conn, user["id"])
         conn.execute(
             "INSERT INTO attempts (user_id, lesson_id, score, xp, completed_at) VALUES (?, ?, ?, ?, ?)",
-            (user["id"], lesson_id, score, xp, datetime.utcnow().isoformat()),
+            (user["id"], lesson_id, score, xp, now_iso()),
         )
         conn.execute("UPDATE users SET xp = xp + ? WHERE id = ?", (xp, user["id"]))
         record_activity(conn, user["id"], lessons=1, xp=xp)
@@ -435,7 +487,18 @@ def tutor_turn(body: TutorTurnIn, user=Depends(get_user)) -> dict:
     with get_db() as conn:
         record_activity(conn, user["id"], tutor_turns=1)
         activity = award_bonuses(conn, user["id"])
-    result = tutor_engine.turn(body.persona, body.stage, body.text)
+    result = None
+    try:
+        from . import llm
+
+        llm_result = llm.tutor_reply(body.persona, body.stage, body.text, [])
+        if llm_result:
+            result = {**tutor_engine.turn(body.persona, body.stage, body.text), **llm_result, "source": "llm"}
+    except Exception:
+        logger.warning("llm tutor failed, falling back to script", exc_info=True)
+    if result is None:
+        result = tutor_engine.turn(body.persona, body.stage, body.text)
+        result["source"] = "script"
     result["today"] = {"tasks": daily_tasks(activity), "xp": activity["xp"]}
     return result
 
@@ -449,7 +512,7 @@ def plans() -> dict:
 def subscribe(body: SubscribeIn, user=Depends(get_user)) -> dict:
     if body.plan not in {"free", "plus", "pro"}:
         raise HTTPException(status_code=400, detail="unknown plan")
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     with get_db() as conn:
         conn.execute("UPDATE users SET plan = ? WHERE id = ?", (body.plan, user["id"]))
         if body.plan != "free":
@@ -559,7 +622,7 @@ def create_exam(body: ExamCreateIn, user=Depends(get_user)) -> dict:
                 body.track,
                 json.dumps(questions, ensure_ascii=False),
                 count,
-                datetime.utcnow().isoformat(),
+                now_iso(),
             ),
         )
     return {
@@ -631,7 +694,7 @@ def submit_exam(exam_id: str, body: ExamSubmitIn, user=Depends(get_user)) -> dic
         xp = 15 + correct * 3
         conn.execute(
             "UPDATE exams SET answers = ?, correct = ?, score = ?, submitted_at = ? WHERE id = ?",
-            (json.dumps(detail, ensure_ascii=False), correct, score, datetime.utcnow().isoformat(), exam_id),
+            (json.dumps(detail, ensure_ascii=False), correct, score, now_iso(), exam_id),
         )
         conn.execute("UPDATE users SET xp = xp + ? WHERE id = ?", (xp, user["id"]))
         streak = touch_streak(conn, user["id"])
@@ -647,6 +710,30 @@ def submit_exam(exam_id: str, body: ExamSubmitIn, user=Depends(get_user)) -> dic
         "detail": detail,
         "today": {"tasks": daily_tasks(activity), "xp": activity["xp"]},
     }
+
+
+def seed_admin() -> None:
+    if os.environ.get("YIYAYO_SEED_ADMIN") != "1":
+        return
+    email = os.environ.get("ADMIN_EMAIL", "admin@yiyayo.app").strip().lower()
+    password = os.environ.get("ADMIN_PASSWORD", "admin12345")
+    with get_db() as conn:
+        row = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+        if row:
+            conn.execute("UPDATE users SET role = 'admin', email_verified = 1 WHERE id = ?", (row["id"],))
+            return
+        create_user(
+            conn,
+            name="管理员",
+            email=email,
+            password_hash=hash_password(password),
+            is_guest=False,
+            goal="kaoyan",
+            cefr="C1",
+            role="admin",
+            email_verified=1,
+        )
+    logger.info("seeded admin account %s", email)
 
 
 @app.get("/api/admin/stats")
@@ -678,3 +765,317 @@ def admin_stats() -> dict:
         "lessons_by_track": {r["track"]: r["c"] for r in lessons},
         "recent": [dict(r) for r in recent],
     }
+
+
+class VerifyIn(BaseModel):
+    token: str
+
+
+class ForgotIn(BaseModel):
+    email: str
+
+
+class ResetIn(BaseModel):
+    token: str
+    password: str
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class PublishIn(BaseModel):
+    published: bool
+
+
+class LessonIn(BaseModel):
+    id: str
+    track: str
+    title: str
+    subtitle: str = ""
+    cefr: str = "B1"
+    minutes: int = 10
+    sort: int = 1
+    objectives: list[str] = []
+    activities: list[dict]
+
+
+TRACK_IDS = {"kaoyan", "workplace", "travel", "daily"}
+ACTIVITY_TYPES = {"choice", "fill", "order", "retell"}
+
+
+def client_key(request: Request, scope: str) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    host = forwarded or (request.client.host if request.client else "unknown")
+    return f"{scope}:{host}"
+
+
+def enforce_rate(request: Request, scope: str, limit: int = 5) -> None:
+    if not ratelimit.allow(client_key(request, scope), limit=limit, window=300):
+        raise HTTPException(status_code=429, detail="too many attempts, try again later")
+
+
+def create_auth_token(conn, user_id: int, kind: str, minutes: int) -> str:
+    token = secrets.token_urlsafe(32)
+    expires = (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat()
+    conn.execute(
+        "INSERT INTO auth_tokens (token, user_id, kind, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
+        (token, user_id, kind, expires, now_iso()),
+    )
+    return token
+
+
+def consume_auth_token(conn, token: str, kind: str):
+    row = conn.execute(
+        "SELECT * FROM auth_tokens WHERE token = ? AND kind = ? AND used_at IS NULL", (token, kind)
+    ).fetchone()
+    if not row or row["expires_at"] < now_iso():
+        return None
+    conn.execute("UPDATE auth_tokens SET used_at = ? WHERE token = ?", (now_iso(), token))
+    return row
+
+
+def mail_token(email: str, token: str, kind: str) -> None:
+    link = f"/reset?token={token}&mode={'verify' if kind == 'verify' else 'reset'}"
+    subject = "验证你的 YiYaYo 邮箱" if kind == "verify" else "重置 YiYaYo 密码"
+    mailer.send(email, subject, f"打开链接继续：{link}")
+
+
+@app.post("/api/auth/verify/request")
+def verify_request(request: Request, user=Depends(get_user)) -> dict:
+    enforce_rate(request, "verify", limit=3)
+    if not user["email"]:
+        raise HTTPException(status_code=400, detail="guest account has no email")
+    with get_db() as conn:
+        token = create_auth_token(conn, user["id"], "verify", 24 * 60)
+    mail_token(user["email"], token, "verify")
+    response = {"sent": True}
+    if mailer.expose_tokens():
+        response["dev_token"] = token
+    return response
+
+
+@app.post("/api/auth/verify")
+def verify_email(body: VerifyIn) -> dict:
+    with get_db() as conn:
+        row = consume_auth_token(conn, body.token.strip(), "verify")
+        if not row:
+            raise HTTPException(status_code=400, detail="invalid or expired token")
+        conn.execute("UPDATE users SET email_verified = 1 WHERE id = ?", (row["user_id"],))
+        user = conn.execute("SELECT * FROM users WHERE id = ?", (row["user_id"],)).fetchone()
+    return {"user": public_user(user)}
+
+
+@app.post("/api/auth/forgot")
+def forgot(request: Request, body: ForgotIn) -> dict:
+    enforce_rate(request, "forgot", limit=3)
+    email = body.email.strip().lower()
+    with get_db() as conn:
+        user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        token = create_auth_token(conn, user["id"], "reset", 60) if user else None
+    if user and token:
+        mail_token(email, token, "reset")
+    response = {"sent": True}
+    if token and mailer.expose_tokens():
+        response["dev_token"] = token
+    return response
+
+
+@app.post("/api/auth/reset")
+def reset_password(request: Request, body: ResetIn) -> dict:
+    enforce_rate(request, "reset", limit=5)
+    if len(body.password) < 8:
+        raise HTTPException(status_code=400, detail="password must be at least 8 characters")
+    with get_db() as conn:
+        row = consume_auth_token(conn, body.token.strip(), "reset")
+        if not row:
+            raise HTTPException(status_code=400, detail="invalid or expired token")
+        conn.execute(
+            "UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?",
+            (hash_password(body.password), now_iso(), row["user_id"]),
+        )
+        conn.execute("DELETE FROM tokens WHERE user_id = ?", (row["user_id"],))
+    return {"ok": True}
+
+
+@app.get("/api/auth/sessions")
+def list_sessions(token: str = Depends(get_token), user=Depends(get_user)) -> dict:
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT token, created_at, expires_at FROM tokens WHERE user_id = ? ORDER BY created_at DESC",
+            (user["id"],),
+        ).fetchall()
+    return {
+        "sessions": [
+            {"created_at": row["created_at"], "expires_at": row["expires_at"], "current": row["token"] == token}
+            for row in rows
+        ]
+    }
+
+
+@app.delete("/api/auth/sessions")
+def revoke_sessions(keep_current: bool = True, token: str = Depends(get_token), user=Depends(get_user)) -> dict:
+    with get_db() as conn:
+        if keep_current:
+            cursor = conn.execute("DELETE FROM tokens WHERE user_id = ? AND token != ?", (user["id"], token))
+        else:
+            cursor = conn.execute("DELETE FROM tokens WHERE user_id = ?", (user["id"],))
+    return {"revoked": cursor.rowcount}
+
+
+@app.post("/api/auth/change-password")
+def change_password(body: ChangePasswordIn, token: str = Depends(get_token), user=Depends(get_user)) -> dict:
+    if len(body.new_password) < 8:
+        raise HTTPException(status_code=400, detail="password must be at least 8 characters")
+    if not verify_password(body.current_password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="current password is incorrect")
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?",
+            (hash_password(body.new_password), now_iso(), user["id"]),
+        )
+        conn.execute("DELETE FROM tokens WHERE user_id = ? AND token != ?", (user["id"], token))
+    return {"ok": True}
+
+
+def require_admin(user=Depends(get_user)) -> dict:
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="admin only")
+    return user
+
+
+def validate_lesson(body: LessonIn) -> None:
+    if body.track not in TRACK_IDS:
+        raise HTTPException(status_code=400, detail="unknown track")
+    if not re.match(r"^[a-z0-9][a-z0-9-]{1,63}$", body.id):
+        raise HTTPException(status_code=400, detail="invalid lesson id")
+    if not body.activities:
+        raise HTTPException(status_code=400, detail="lesson needs at least one activity")
+    for index, activity in enumerate(body.activities):
+        kind = activity.get("type")
+        if kind not in ACTIVITY_TYPES:
+            raise HTTPException(status_code=400, detail=f"activity {index}: unknown type")
+        if not str(activity.get("prompt", "")).strip():
+            raise HTTPException(status_code=400, detail=f"activity {index}: prompt required")
+        if kind == "choice":
+            options = activity.get("options") or []
+            answer = activity.get("answer")
+            if not options or not isinstance(answer, int) or not 0 <= answer < len(options):
+                raise HTTPException(status_code=400, detail=f"activity {index}: invalid choice answer")
+        if kind == "fill":
+            answers = activity.get("answer")
+            if not isinstance(answers, list) or not answers:
+                raise HTTPException(status_code=400, detail=f"activity {index}: fill answer must be a list")
+        if kind == "order":
+            items = activity.get("items") or []
+            answer = activity.get("answer")
+            if not items or not isinstance(answer, list) or sorted(answer) != sorted(items):
+                raise HTTPException(status_code=400, detail=f"activity {index}: order answer must match items")
+        if kind == "retell" and not isinstance(activity.get("keywords"), list):
+            raise HTTPException(status_code=400, detail=f"activity {index}: retell keywords required")
+
+
+def admin_lesson(row) -> dict:
+    return {
+        "id": row["id"],
+        "track": row["track"],
+        "title": row["title"],
+        "subtitle": row["subtitle"],
+        "cefr": row["cefr"],
+        "minutes": row["minutes"],
+        "sort": row["sort"],
+        "status": row["status"],
+        "objectives": json.loads(row["objectives"]),
+        "activities": json.loads(row["activities"]),
+        "updated_at": row["updated_at"],
+    }
+
+
+@app.get("/api/admin/lessons")
+def admin_lessons(admin=Depends(require_admin)) -> dict:
+    with get_db() as conn:
+        rows = conn.execute("SELECT * FROM lessons ORDER BY track, sort").fetchall()
+    return {"lessons": [admin_lesson(row) for row in rows]}
+
+
+@app.post("/api/admin/lessons")
+def admin_create_lesson(body: LessonIn, admin=Depends(require_admin)) -> dict:
+    validate_lesson(body)
+    with get_db() as conn:
+        if conn.execute("SELECT 1 FROM lessons WHERE id = ?", (body.id,)).fetchone():
+            raise HTTPException(status_code=409, detail="lesson id already exists")
+        conn.execute(
+            "INSERT INTO lessons (id, track, title, subtitle, cefr, minutes, sort, status, objectives, activities, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)",
+            (
+                body.id,
+                body.track,
+                body.title,
+                body.subtitle,
+                body.cefr,
+                body.minutes,
+                body.sort,
+                json.dumps(body.objectives, ensure_ascii=False),
+                json.dumps(body.activities, ensure_ascii=False),
+                now_iso(),
+            ),
+        )
+        row = conn.execute("SELECT * FROM lessons WHERE id = ?", (body.id,)).fetchone()
+    return {"lesson": admin_lesson(row)}
+
+
+@app.put("/api/admin/lessons/{lesson_id}")
+def admin_update_lesson(lesson_id: str, body: LessonIn, admin=Depends(require_admin)) -> dict:
+    if body.id != lesson_id:
+        raise HTTPException(status_code=400, detail="id mismatch")
+    validate_lesson(body)
+    with get_db() as conn:
+        if not conn.execute("SELECT 1 FROM lessons WHERE id = ?", (lesson_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="lesson not found")
+        conn.execute(
+            "UPDATE lessons SET track = ?, title = ?, subtitle = ?, cefr = ?, minutes = ?, sort = ?,"
+            " objectives = ?, activities = ?, updated_at = ? WHERE id = ?",
+            (
+                body.track,
+                body.title,
+                body.subtitle,
+                body.cefr,
+                body.minutes,
+                body.sort,
+                json.dumps(body.objectives, ensure_ascii=False),
+                json.dumps(body.activities, ensure_ascii=False),
+                now_iso(),
+                lesson_id,
+            ),
+        )
+        row = conn.execute("SELECT * FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
+    return {"lesson": admin_lesson(row)}
+
+
+@app.post("/api/admin/lessons/{lesson_id}/publish")
+def admin_publish_lesson(lesson_id: str, body: PublishIn, admin=Depends(require_admin)) -> dict:
+    with get_db() as conn:
+        row = conn.execute("SELECT * FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="lesson not found")
+        if body.published and not json.loads(row["activities"]):
+            raise HTTPException(status_code=400, detail="cannot publish an empty lesson")
+        conn.execute(
+            "UPDATE lessons SET status = ?, updated_at = ? WHERE id = ?",
+            ("published" if body.published else "draft", now_iso(), lesson_id),
+        )
+        row = conn.execute("SELECT * FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
+    return {"lesson": admin_lesson(row)}
+
+
+@app.delete("/api/admin/lessons/{lesson_id}")
+def admin_delete_lesson(lesson_id: str, admin=Depends(require_admin)) -> dict:
+    with get_db() as conn:
+        row = conn.execute("SELECT status FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="lesson not found")
+        if row["status"] == "published":
+            raise HTTPException(status_code=409, detail="unpublish before deleting")
+        conn.execute("DELETE FROM lessons WHERE id = ?", (lesson_id,))
+    return {"ok": True}
