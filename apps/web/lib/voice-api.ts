@@ -66,8 +66,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const text = await res.text();
     let detail = text;
     try {
-      const data = JSON.parse(text) as { detail?: string };
-      if (data.detail) detail = data.detail;
+      const data = JSON.parse(text) as { detail?: unknown; message?: unknown };
+      const nested = data.detail;
+      if (typeof nested === "string") {
+        detail = nested;
+      } else if (nested && typeof nested === "object" && "message" in nested) {
+        detail = String((nested as { message: unknown }).message);
+      } else if (typeof data.message === "string") {
+        detail = data.message;
+      }
     } catch {
       // keep raw text
     }
@@ -80,15 +87,15 @@ export const voiceApi = {
   status: () => request<VoiceStatus>("/api/voice/status"),
   realtimeStatus: () => request<RealtimeConfig>("/api/realtime/status"),
   realtimeToken: () => request<RealtimeToken>("/api/realtime/token", { method: "POST" }),
-  transcribe: (audioBase64: string, mime: string) =>
+  transcribe: (audioBase64: string, mime: string, durationMs = 0) =>
     request<Transcript>("/api/voice/transcribe", {
       method: "POST",
-      body: JSON.stringify({ audio_base64: audioBase64, mime, language: "en" }),
+      body: JSON.stringify({ audio_base64: audioBase64, mime, language: "en", duration_ms: durationMs }),
     }),
-  speak: (text: string) =>
+  speak: (text: string, durationMs = 0) =>
     request<Speech>("/api/voice/tts", {
       method: "POST",
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, duration_ms: durationMs }),
     }),
   createSession: (session: VoiceSessionInput, keepalive = false) =>
     request<{ session: VoiceSession }>("/api/voice/sessions", {

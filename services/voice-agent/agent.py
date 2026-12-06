@@ -138,13 +138,16 @@ class Settings:
         )
 
 
-def build_tutor_payload(text: str, persona: str, stage: int) -> dict[str, Any]:
+def build_tutor_payload(text: str, persona: str, stage: int, duration_ms: int = 0) -> dict[str, Any]:
     clean = text.strip()
     if not clean:
         raise ValueError("empty transcript")
     if persona not in PERSONAS:
         raise ValueError(f"unknown persona: {persona}")
-    return {"text": clean, "persona": persona, "stage": int(stage)}
+    payload = {"text": clean, "persona": persona, "stage": int(stage)}
+    if duration_ms > 0:
+        payload["duration_ms"] = int(duration_ms)
+    return payload
 
 
 @dataclass(frozen=True)
@@ -164,8 +167,8 @@ class TutorClient:
     def __repr__(self) -> str:
         return f"TutorClient(base_url={self._base_url!r})"
 
-    def turn(self, text: str, persona: str, stage: int) -> TutorReply:
-        payload = build_tutor_payload(text, persona, stage)
+    def turn(self, text: str, persona: str, stage: int, duration_ms: int = 0) -> TutorReply:
+        payload = build_tutor_payload(text, persona, stage, duration_ms)
         request = urllib.request.Request(
             url=f"{self._base_url}/api/tutor/turn",
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -339,14 +342,19 @@ class TutorAgent(_LiveKitAgent):
         self.stage = stage
         self.last_tutor_ms = 0
         self.last_tip: str | None = None
+        self.last_turn_at = time.monotonic()
 
     async def llm_node(self, chat_ctx: Any, tools: Any, model_settings: Any):
         text = last_user_text(chat_ctx.messages())
         if not text:
             return
         started = time.monotonic()
+        duration_ms = min(60_000, max(0, round((started - self.last_turn_at) * 1000)))
+        self.last_turn_at = started
         try:
-            reply = await asyncio.to_thread(self.tutor.turn, text, self.persona, self.stage)
+            reply = await asyncio.to_thread(
+                lambda: self.tutor.turn(text, self.persona, self.stage, duration_ms=duration_ms)
+            )
         except TutorError as exc:
             logger.warning("tutor turn failed: %s", exc)
             await self.publisher.publish(transcript_event("assistant", FALLBACK_REPLY))

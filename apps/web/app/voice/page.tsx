@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { api, ensureUser } from "@/lib/api";
+import { ApiError, api, ensureUser, Quota } from "@/lib/api";
+import { QuotaMeter, QuotaNotice } from "@/components/quota";
 import {
   RealtimeVoiceSession,
   type LatencyEvent,
@@ -67,6 +68,8 @@ export default function VoicePage() {
   const [muted, setMuted] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [realtimeError, setRealtimeError] = useState("");
+  const [quota, setQuota] = useState<Quota | null>(null);
+  const [quotaError, setQuotaError] = useState("");
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -74,16 +77,32 @@ export default function VoicePage() {
   const realtimeSession = useRef<RealtimeVoiceSession | null>(null);
   const realtimeInfo = useRef<RealtimeInfo | null>(null);
   const realtimeAttempt = useRef(0);
+  const recordingStartedAt = useRef(0);
+  const lastTurnAt = useRef(0);
   const { supported: browserAsr, listening, start: startBrowserAsr, stop: stopBrowserAsr } =
     useSpeechInput((text) => {
       setInput(text);
       setNotice("浏览器识别完成，点「发送」继续。");
     });
 
+  async function loadQuota() {
+    try {
+      setQuota(await api.quota());
+    } catch {
+      // the API remains the source of truth for enforcement
+    }
+  }
+
   useEffect(() => {
     let alive = true;
     (async () => {
       await ensureUser().catch(() => undefined);
+      try {
+        const value = await api.quota();
+        if (alive) setQuota(value);
+      } catch {
+        // ignore; status calls below still drive the page
+      }
       try {
         const value = await voiceApi.status();
         if (alive) setStatus(value);
@@ -192,6 +211,10 @@ export default function VoicePage() {
 
   async function startRealtime() {
     if (realtimeActive || busy) return;
+    if (quota && !quota.unlimited && (quota.ai_seconds_remaining ?? 0) <= 0) {
+      setQuotaError("免费版每天 3 分钟 AI 时长已用完，升级后继续练习。");
+      return;
+    }
     const attempt = ++realtimeAttempt.current;
     setRealtimeError("");
     setAudioBlocked(false);
@@ -290,6 +313,7 @@ export default function VoicePage() {
   async function startConversation(id: string) {
     if (busy || realtimeActive) return;
     setBusy(true);
+    setQuotaError("");
     try {
       const res = await api.tutorStart(id);
       setPersona(id);
@@ -298,23 +322,30 @@ export default function VoicePage() {
       setDone(false);
       setStarted(true);
       setNotice("");
+      lastTurnAt.current = Date.now();
     } catch {
       setNotice("切换角色失败，再试一次。");
     } finally {
       setBusy(false);
+      await loadQuota();
     }
   }
 
-  async function runTurn(text: string, startedAt: number, asrMs: number) {
+  async function runTurn(text: string, startedAt: number, asrMs: number, durationMs = 0) {
     const clean = text.trim();
     if (!clean || busy || done || realtimeActive) return;
+    if (quota && !quota.unlimited && (quota.ai_seconds_remaining ?? 0) <= 0) {
+      setQuotaError("免费版每天 3 分钟 AI 时长已用完，升级后继续练习。");
+      return;
+    }
     setInput("");
     setNotice("");
+    setQuotaError("");
     setMessages((prev) => [...prev, { role: "user", text: clean }]);
     setBusy(true);
     try {
       const t1 = performance.now();
-      const res = await api.tutorTurn(persona, stage, clean);
+      const res = await api.tutorTurn(persona, stage, clean, durationMs);
       const tutorMs = Math.round(performance.now() - t1);
       setStage(res.stage);
       setDone(res.done);
@@ -339,32 +370,56 @@ export default function VoicePage() {
       setLatencies((prev) =>
         [{ asr: asrMs, tutor: tutorMs, tts: ttsMs, total }, ...prev].slice(0, 5)
       );
-    } catch {
-      setNotice("这一轮失败了，再试一次。");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 402) {
+        setQuotaError(error.message.replace(/^402:\s*/, ""));
+      } else {
+        setNotice("这一轮失败了，再试一次。");
+      }
     } finally {
       setBusy(false);
+      await loadQuota();
     }
+  }
+
+  function sendText() {
+    const now = Date.now();
+    const durationMs = lastTurnAt.current ? Math.min(60_000, Math.max(1000, now - lastTurnAt.current)) : 3000;
+    lastTurnAt.current = now;
+    void runTurn(input, performance.now(), 0, durationMs);
   }
 
   async function handleAudio(blob: Blob) {
     if (busy) return;
     const t0 = performance.now();
+    const durationMs = recordingStartedAt.current ? Math.round(performance.now() - recordingStartedAt.current) : 0;
+    recordingStartedAt.current = 0;
     setTranscribing(true);
+    setQuotaError("");
     setNotice("正在识别…");
     try {
       const audio = await blobToBase64(blob);
-      const result = await voiceApi.transcribe(audio, blob.type || "audio/webm");
+      const result = await voiceApi.transcribe(audio, blob.type || "audio/webm", durationMs);
       setTranscribing(false);
       await runTurn(result.text, t0, result.latency_ms);
     } catch (error) {
       setTranscribing(false);
-      const detail = error instanceof VoiceApiError ? error.message : "语音识别失败";
-      setNotice(detail);
+      if (error instanceof VoiceApiError && error.status === 402) {
+        setQuotaError(error.message);
+      } else {
+        const detail = error instanceof VoiceApiError ? error.message : "语音识别失败";
+        setNotice(detail);
+      }
+      await loadQuota();
     }
   }
 
   async function startRecording() {
     if (!status?.asr.configured || recording || busy || done || realtimeActive) return;
+    if (quota && !quota.unlimited && (quota.ai_seconds_remaining ?? 0) <= 0) {
+      setQuotaError("免费版每天 3 分钟 AI 时长已用完，升级后继续练习。");
+      return;
+    }
     if (!navigator.mediaDevices || typeof MediaRecorder === "undefined") {
       setNotice("当前浏览器不支持录音，请用文字输入。");
       return;
@@ -386,6 +441,7 @@ export default function VoicePage() {
       };
       rec.start();
       recorder.current = rec;
+      recordingStartedAt.current = performance.now();
       setRecording(true);
       setNotice("录音中，松开发送。");
     } catch {
@@ -400,6 +456,7 @@ export default function VoicePage() {
 
   const current = personas.find((item) => item.id === persona) ?? personas[0];
   const canRecord = Boolean(status?.asr.configured);
+  const quotaExhausted = Boolean(quota && !quota.unlimited && (quota.ai_seconds_remaining ?? 0) <= 0);
 
   return (
     <div data-testid="voice-page" className="mx-auto max-w-3xl pt-4">
@@ -411,6 +468,7 @@ export default function VoicePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          <QuotaMeter quota={quota} />
           <span data-testid="voice-asr-status" className="chip">
             ASR：{status?.asr.configured ? `服务端 ${status.asr.model}` : browserAsr ? "浏览器" : "不可用"}
           </span>
@@ -419,6 +477,12 @@ export default function VoicePage() {
           </span>
         </div>
       </div>
+
+      {quotaError && (
+        <div className="mt-4">
+          <QuotaNotice message={quotaError} />
+        </div>
+      )}
 
       <div className="mt-5 grid gap-3 sm:grid-cols-3">
         {personas.map((item) => (
@@ -484,7 +548,7 @@ export default function VoicePage() {
             ) : (
               <button
                 onClick={startRealtime}
-                disabled={busy}
+                disabled={busy || quotaExhausted}
                 data-testid="voice-realtime-start"
                 className="btn btn-accent"
               >
@@ -557,7 +621,7 @@ export default function VoicePage() {
               onPointerUp={stopRecording}
               onPointerLeave={stopRecording}
               onPointerCancel={stopRecording}
-              disabled={!canRecord || busy || transcribing || done || realtimeActive}
+              disabled={!canRecord || busy || transcribing || done || realtimeActive || quotaExhausted}
               data-testid="voice-record"
               className={`btn shrink-0 px-5 ${recording ? "btn-accent" : "btn-ghost"} disabled:opacity-40`}
               title={canRecord ? "按住录音，松开发送" : "服务端 ASR 未配置"}
@@ -579,15 +643,15 @@ export default function VoicePage() {
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter") runTurn(input, performance.now(), 0);
+                if (event.key === "Enter") sendText();
               }}
               placeholder={canRecord ? "也可以直接打字" : "服务端 ASR 未配置，先打字或用浏览器语音"}
               disabled={realtimeActive}
               className="w-full rounded-xl border border-[var(--line)] bg-white px-4 py-3 text-sm outline-none focus:border-[var(--ink)] disabled:opacity-50"
             />
             <button
-              onClick={() => runTurn(input, performance.now(), 0)}
-              disabled={busy || !input.trim() || done || realtimeActive}
+              onClick={sendText}
+              disabled={busy || !input.trim() || done || realtimeActive || quotaExhausted}
               className="btn btn-accent shrink-0 disabled:opacity-50"
             >
               发送

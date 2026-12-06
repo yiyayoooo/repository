@@ -12,10 +12,11 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from . import tutor_engine
-from . import mailer, observability, ratelimit, realtime, reports, review, voice, voice_sessions
+from . import mailer, observability, quota, ratelimit, realtime, reports, review, voice, voice_sessions
 from . import plan as daily_plan
 from .database import insert_returning_id
 from .db import (
@@ -41,6 +42,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(quota.QuotaExceeded)
+async def quota_exceeded_handler(_request: Request, exc: quota.QuotaExceeded):
+    return JSONResponse(status_code=402, content=exc.payload())
 
 PLANS = [
     {
@@ -116,16 +122,19 @@ class TutorTurnIn(BaseModel):
     text: str
     persona: str = "sam"
     stage: int = 0
+    duration_ms: int = 0
 
 
 class VoiceIn(BaseModel):
     audio_base64: str
     mime: str = "audio/webm"
     language: str | None = None
+    duration_ms: int = 0
 
 
 class SpeechIn(BaseModel):
     text: str
+    duration_ms: int = 0
 
 
 class VoiceSessionIn(BaseModel):
@@ -553,6 +562,7 @@ def complete(lesson_id: str, body: CompleteIn, user=Depends(get_user)) -> dict:
         row = conn.execute("SELECT * FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="lesson not found")
+        quota.consume_lesson(conn, user)
         score = max(0, min(100, body.score))
         xp = 20 + score // 5
         streak = touch_streak(conn, user["id"])
@@ -561,7 +571,7 @@ def complete(lesson_id: str, body: CompleteIn, user=Depends(get_user)) -> dict:
             (user["id"], lesson_id, score, xp, now_iso()),
         )
         conn.execute("UPDATE users SET xp = xp + ? WHERE id = ?", (xp, user["id"]))
-        record_activity(conn, user["id"], lessons=1, xp=xp)
+        record_activity(conn, user["id"], xp=xp)
         activity = award_bonuses(conn, user["id"])
         updated = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
     return {
@@ -599,6 +609,7 @@ def tutor_start(body: TutorStartIn, user=Depends(get_user)) -> dict:
 @app.post("/api/tutor/turn")
 def tutor_turn(body: TutorTurnIn, user=Depends(get_user)) -> dict:
     with get_db() as conn:
+        quota.consume_ai_seconds(conn, user, body.duration_ms)
         record_activity(conn, user["id"], tutor_turns=1)
         activity = award_bonuses(conn, user["id"])
     result = None
@@ -640,6 +651,8 @@ def voice_transcribe(body: VoiceIn, user=Depends(get_user)) -> dict:
         audio = voice.decode_audio(body.audio_base64)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    with get_db() as conn:
+        quota.consume_ai_seconds(conn, user, body.duration_ms)
     started = time.perf_counter()
     try:
         result = voice.transcribe(audio, body.mime, body.language)
@@ -664,6 +677,8 @@ def voice_tts(body: SpeechIn, user=Depends(get_user)) -> dict:
         raise HTTPException(status_code=400, detail="text too long")
     if voice.tts_config() is None:
         raise HTTPException(status_code=503, detail="tts not configured")
+    with get_db() as conn:
+        quota.consume_ai_seconds(conn, user, body.duration_ms)
     started = time.perf_counter()
     try:
         result = voice.speak(text)
@@ -816,6 +831,12 @@ def growth_today(user=Depends(get_user)) -> dict:
 def growth_weekly(user=Depends(get_user)) -> dict:
     with get_db() as conn:
         return reports.build_report(conn, user["id"], streak=user["streak"])
+
+
+@app.get("/api/quota")
+def quota_status(user=Depends(get_user)) -> dict:
+    with get_db() as conn:
+        return quota.status(conn, user)
 
 
 @app.get("/api/growth/leaderboard")

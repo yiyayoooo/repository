@@ -311,8 +311,9 @@ class FakePublisher:
 
 def test_tutor_agent_yields_reply_and_updates_stage():
     class Tutor:
-        def turn(self, text, persona, stage):
+        def turn(self, text, persona, stage, duration_ms=0):
             assert (text, persona, stage) == ("hello", "alex", 0)
+            assert duration_ms >= 0
             return agent.TutorReply(reply="Hi there.", stage=1, tip="Smile.")
 
     publisher = FakePublisher()
@@ -329,7 +330,7 @@ def test_tutor_agent_yields_reply_and_updates_stage():
 
 def test_tutor_agent_falls_back_on_error():
     class Tutor:
-        def turn(self, text, persona, stage):
+        def turn(self, text, persona, stage, duration_ms=0):
             raise agent.TutorError("down")
 
     publisher = FakePublisher()

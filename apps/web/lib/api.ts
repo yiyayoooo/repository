@@ -103,6 +103,20 @@ export type WeeklyReport = {
   message: string;
 };
 
+export type Quota = {
+  day: string;
+  plan: "free" | "plus" | "pro";
+  role: "learner" | "admin";
+  unlimited: boolean;
+  lessons_used: number;
+  lessons_limit: number | null;
+  lessons_remaining: number | null;
+  ai_seconds_used: number;
+  ai_seconds_limit: number | null;
+  ai_seconds_remaining: number | null;
+  upgrade_url: string;
+};
+
 export type LeaderboardEntry = { id: number; name: string; xp: number };
 
 export type ExamQuestion = {
@@ -171,6 +185,32 @@ export function notifyUserChanged() {
   window.dispatchEvent(new Event("yiyayo:user"));
 }
 
+export class ApiError extends Error {
+  status: number;
+  body: unknown;
+
+  constructor(status: number, message: string, body: unknown) {
+    super(`${status}: ${message}`);
+    this.name = "ApiError";
+    this.status = status;
+    this.body = body;
+  }
+}
+
+function errorMessage(body: unknown, fallback: string): string {
+  if (typeof body === "string") return body.slice(0, 200);
+  if (body && typeof body === "object") {
+    const data = body as { detail?: unknown; message?: unknown };
+    const detail = data.detail;
+    if (typeof detail === "string") return detail;
+    if (detail && typeof detail === "object" && "message" in detail) {
+      return String((detail as { message: unknown }).message);
+    }
+    if (typeof data.message === "string") return data.message;
+  }
+  return fallback;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
   const res = await fetch(path, {
@@ -183,7 +223,13 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`${res.status}: ${text.slice(0, 200)}`);
+    let body: unknown = text;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      // keep raw text
+    }
+    throw new ApiError(res.status, errorMessage(body, text.slice(0, 200)), body);
   }
   return (await res.json()) as T;
 }
@@ -278,7 +324,7 @@ export const api = {
       total_stages: number;
       done: boolean;
     }>("/api/tutor/sessions", { method: "POST", body: JSON.stringify({ persona }) }),
-  tutorTurn: (persona: string, stage: number, text: string) =>
+  tutorTurn: (persona: string, stage: number, text: string, durationMs = 0) =>
     request<{
       reply: string;
       stage: number;
@@ -288,10 +334,11 @@ export const api = {
       today: { tasks: DailyTask[]; xp: number };
     }>(
       "/api/tutor/turn",
-      { method: "POST", body: JSON.stringify({ persona, stage, text }) }
+      { method: "POST", body: JSON.stringify({ persona, stage, text, duration_ms: durationMs }) }
     ),
   growthToday: () => request<GrowthToday>("/api/growth/today"),
   weeklyReport: () => request<WeeklyReport>("/api/growth/weekly"),
+  quota: () => request<Quota>("/api/quota"),
   leaderboard: () =>
     request<{ week_start: string; entries: LeaderboardEntry[]; me: LeaderboardEntry & { rank: number } }>(
       "/api/growth/leaderboard"

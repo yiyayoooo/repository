@@ -2,7 +2,7 @@
 
 成人英语学习产品：考研英语二 / 职场 / 旅游 / 日常四条轨道，AI 语音陪练，订阅制（Free / Plus / Pro）。
 
-当前是 **v1.3 Web 演示版 + v1.4 实时语音**：账号硬化、PostgreSQL、内容后台、LLM 陪练、语音对话都已接入。`/voice` 的 ASR 默认走 Groq `whisper-large-v3-turbo`，TTS 按 `VOICE_TTS_*` 配置、未配置时用浏览器朗读；按 ASR / 对话 / TTS 分段记录延迟。`services/voice-agent` 提供 LiveKit 实时管线（VAD → Groq ASR → 陪练 → TTS），`/voice` 可直接进入实时房间，未配置或连接失败时自动回到录音上传。
+当前是 **v1.3 Web 演示版 + v1.4 实时语音 + v1.5 学习闭环 + v1.6 免费额度**：账号硬化、PostgreSQL、内容后台、LLM 陪练、语音对话都已接入；Free 每日 1 节课 + 180 秒 AI 由服务端强制，升级入口在 `/pricing`。`/voice` 的 ASR 默认走 Groq `whisper-large-v3-turbo`，TTS 按 `VOICE_TTS_*` 配置、未配置时用浏览器朗读；按 ASR / 对话 / TTS 分段记录延迟。`services/voice-agent` 提供 LiveKit 实时管线（VAD → Groq ASR → 陪练 → TTS），`/voice` 可直接进入实时房间，未配置或连接失败时自动回到录音上传。
 
 产品与架构规格在独立仓库 [`yiyayoooo/spec`](https://github.com/yiyayoooo/spec)，通过 git submodule 引用。
 
@@ -95,6 +95,7 @@ Compose 内置 Postgres 17、API 健康检查、管理员种子账号。
 | 后台 | 运营看板 + 课程内容管理（`/admin`、`/admin/content`） |
 | 语音 POC | `/voice`：录音上传或 LiveKit 实时对话；Groq ASR（`whisper-large-v3-turbo`）→ 陪练 → TTS，分段延迟；未配置时用浏览器语音 |
 | 学习周报 | `/report`：最近 7 天与上一个 7 天对比（课程 / 答题 / XP / 学习天数 / 连续天数 / 薄弱轨道），Canvas 生成 PNG 分享卡 |
+| 免费额度 | Free 每日 1 节课 + 180 秒 AI；`/learn`、`/tutor`、`/voice`、`/pricing` 显示剩余额度，超限返回 402 与升级链接 |
 
 ## API
 
@@ -113,12 +114,13 @@ GET  /api/catalog/tracks
 GET  /api/catalog/lessons?track=    只返回已发布课程
 GET  /api/lessons/{id}
 POST /api/lessons/{id}/answer       {activity_index, answer}
-POST /api/lessons/{id}/complete     {score}
+POST /api/lessons/{id}/complete     {score}（Free 每日 1 节，超限 402）
 POST /api/tutor/sessions            {persona}
-POST /api/tutor/turn                {text, persona, stage} → source: llm|script
+POST /api/tutor/turn                {text, persona, stage, duration_ms?} → source: llm|script
+GET  /api/quota                     当前套餐与今日剩余课程 / AI 秒数
 GET  /api/voice/status               ASR / TTS 配置状态
-POST /api/voice/transcribe          {audio_base64, mime, language?}
-POST /api/voice/tts                 {text} → {audio_base64, mime, latency_ms}
+POST /api/voice/transcribe          {audio_base64, mime, language?, duration_ms?}
+POST /api/voice/tts                 {text, duration_ms?} → {audio_base64, mime, latency_ms}
 POST /api/voice/sessions            语音会话记录（实时房间 / 延迟 / 转写摘要）
 GET  /api/voice/sessions?limit=     当前用户的语音会话
 GET  /api/realtime/status           LiveKit 配置状态
@@ -200,7 +202,7 @@ DATABASE_URL='postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supab
 python -m pytest services/voice-agent/tests -q
 ```
 
-覆盖：健康检查、注册/登录/重复邮箱、游客升级、验证/重置/改密/会话、限流、四类判分、结算与每日任务、模考、周榜、课程后台、LLM 成功与降级、语音 ASR/TTS 成功与降级。
+覆盖：健康检查、注册/登录/重复邮箱、游客升级、验证/重置/改密/会话、限流、四类判分、结算与每日任务、模考、周榜、课程后台、LLM 成功与降级、语音 ASR/TTS 成功与降级、Free 每日课程 / AI 秒数额度与 402。
 
 ## 演示边界
 
@@ -213,6 +215,7 @@ python -m pytest services/voice-agent/tests -q
 - LiveKit 实时语音 Agent 需要 LiveKit、Groq、TTS 凭据；`docker compose --profile voice-agent up --build voice-agent` 启动，协议见 `docs/v1-contracts.md`。
 - `/voice` 实时模式需要浏览器麦克风权限；自动播放被拦截时页面提供「恢复声音」按钮。LiveKit 未配置或连接失败时自动回到录音上传 / 浏览器语音。
 - 实时会话结束时把房间、轮次、分段延迟和转写摘要写入 `voice_sessions`；管理员看板聚合平均与 p95 延迟。
+- 免费额度按 UTC 日切，服务端在完成课程、陪练、ASR/TTS 时扣减；`admin` / Plus / Pro 不限量。
 - 支付为模拟切换，未接微信/支付宝/IAP/Stripe。
 - Docker Compose 已提供，当前沙箱无 Docker 权限，未实跑。
 

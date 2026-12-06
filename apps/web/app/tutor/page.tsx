@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { api, ensureUser } from "@/lib/api";
+import { ApiError, api, ensureUser, Quota } from "@/lib/api";
+import { QuotaMeter, QuotaNotice } from "@/components/quota";
 import { speak, stopSpeaking, useSpeechInput } from "@/lib/useSpeech";
 
 const personas = [
@@ -21,15 +22,27 @@ export default function TutorPage() {
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
+  const [quota, setQuota] = useState<Quota | null>(null);
+  const [quotaError, setQuotaError] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
   const autoStarted = useRef(false);
+  const lastTurnAt = useRef(0);
   const { supported: micSupported, listening, start: startMic, stop: stopMic } = useSpeechInput((text) =>
     setInput(text)
   );
 
+  async function loadQuota() {
+    try {
+      setQuota(await api.quota());
+    } catch {
+      // quota is advisory on this page; the API still enforces it
+    }
+  }
+
   useEffect(() => {
     ensureUser()
-      .then(() => {
+      .then(async () => {
+        await loadQuota();
         if (autoStarted.current) return;
         const requested = new URLSearchParams(window.location.search).get("persona");
         if (requested && personas.some((item) => item.id === requested)) {
@@ -47,6 +60,7 @@ export default function TutorPage() {
 
   async function start(id: string) {
     setBusy(true);
+    setQuotaError("");
     try {
       const res = await api.tutorStart(id);
       setPersona(id);
@@ -54,20 +68,26 @@ export default function TutorPage() {
       setStage(res.stage);
       setDone(false);
       setStarted(true);
+      lastTurnAt.current = Date.now();
       if (autoSpeak) speak(res.reply);
     } finally {
       setBusy(false);
+      await loadQuota();
     }
   }
 
   async function send() {
     const text = input.trim();
-    if (!text || busy || done) return;
+    if (!text || busy || done || quotaExhausted) return;
     setInput("");
+    setQuotaError("");
     setMessages((prev) => [...prev, { role: "user", text }]);
     setBusy(true);
+    const now = Date.now();
+    const durationMs = lastTurnAt.current ? Math.min(60_000, Math.max(1000, now - lastTurnAt.current)) : 3000;
+    lastTurnAt.current = now;
     try {
-      const res = await api.tutorTurn(persona, stage, text);
+      const res = await api.tutorTurn(persona, stage, text, durationMs);
       setStage(res.stage);
       setMessages((prev) => {
         const next: Message[] = [...prev, { role: "ai", text: res.reply }];
@@ -76,14 +96,21 @@ export default function TutorPage() {
       });
       setDone(res.done);
       if (autoSpeak) speak(res.reply);
-    } catch {
-      setMessages((prev) => [...prev, { role: "tip", text: "网络开了个小差，再发一次试试。" }]);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 402) {
+        setQuotaError(error.message.replace(/^402:\s*/, ""));
+        await loadQuota();
+      } else {
+        setMessages((prev) => [...prev, { role: "tip", text: "网络开了个小差，再发一次试试。" }]);
+      }
     } finally {
       setBusy(false);
+      await loadQuota();
     }
   }
 
   const current = personas.find((p) => p.id === persona) ?? personas[0];
+  const quotaExhausted = Boolean(quota && !quota.unlimited && (quota.ai_seconds_remaining ?? 0) <= 0);
 
   return (
     <div className="mx-auto max-w-3xl pt-4">
@@ -92,7 +119,8 @@ export default function TutorPage() {
           <h1 className="font-display text-3xl font-bold">AI 陪练</h1>
           <p className="mt-1 text-sm text-[var(--muted)]">选一个角色，直接开口。演示版为文字对话，语音在 App 内。</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <QuotaMeter quota={quota} />
           <button
             onClick={() => {
               setAutoSpeak((value) => !value);
@@ -105,6 +133,12 @@ export default function TutorPage() {
           <span className="chip">单轮最多 2 处纠错</span>
         </div>
       </div>
+
+      {quotaError && (
+        <div className="mt-4">
+          <QuotaNotice message={quotaError} />
+        </div>
+      )}
 
       <div className="mt-6 grid gap-3 sm:grid-cols-3">
         {personas.map((p) => (
@@ -193,7 +227,11 @@ export default function TutorPage() {
                 placeholder={done ? "本轮已结束，换一个角色继续" : "用英语回答…"}
                 className="flex-1 rounded-full border border-[var(--line)] bg-white px-4 py-3 text-sm outline-none focus:border-[var(--ink)] disabled:opacity-50"
               />
-              <button onClick={send} disabled={busy || done || !input.trim()} className="btn btn-primary disabled:opacity-40">
+              <button
+                onClick={send}
+                disabled={busy || done || !input.trim() || quotaExhausted}
+                className="btn btn-primary disabled:opacity-40"
+              >
                 发送
               </button>
             </div>
