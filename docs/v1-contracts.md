@@ -82,3 +82,18 @@ reports the active model. Transcribed audio filenames follow the request mime
 Transient ASR provider failures (429/5xx) are retried once. Exhausted rate limits
 return 429, timeouts 504, empty transcripts 422, and other provider failures 502;
 `detail` is user-facing Chinese text.
+
+## Voice (v1.4)
+
+Server TTS defaults to voice `alloy` when `VOICE_TTS_VOICE` is unset; an explicit
+value overrides it. `GET /api/voice/status` now returns
+`tts: {configured, model, voice, default_voice, voices[]}`. `voices` lists the
+discoverable provider voices (`alloy`, `echo`, `fable`, `onyx`, `nova`, `shimmer`)
+and `default_voice` is always `alloy`; `voice` still reports the configured voice
+or `null` when TTS is unconfigured.
+
+Successful TTS audio is cached in-process: at most 64 entries with a 30-minute
+TTL, keyed by model, voice, and text. A cache hit skips the provider call. Failed
+or empty responses are not cached, and the cache is per process, so multiple
+replicas do not share entries. Unconfigured TTS still returns `null`, preserving
+the browser speech fallback.

@@ -1,6 +1,7 @@
 import base64
 import json
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -26,6 +27,13 @@ ENV_KEYS = [
 def client():
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture(autouse=True)
+def reset_tts_cache():
+    voice.clear_tts_cache()
+    yield
+    voice.clear_tts_cache()
 
 
 def auth(token):
@@ -75,6 +83,11 @@ class StubProvider(BaseHTTPRequestHandler):
             payload = b"ID3\x04fake-mp3"
             self.send_response(200)
             self.send_header("Content-Type", "audio/mpeg")
+        elif self.path == "/tts-fail":
+            self.send_response(500)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         else:
             self.send_response(404)
             self.end_headers()
@@ -286,3 +299,106 @@ def test_transcribe_rejects_empty_result(client, monkeypatch, stub_provider):
     response = _transcribe(client, make_user(client))
     assert response.status_code == 422
     assert "没有识别到语音" in response.json()["detail"]
+
+
+def test_tts_config_defaults_voice(monkeypatch):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("VOICE_TTS_URL", "http://127.0.0.1:12002/v1/audio/speech")
+    monkeypatch.setenv("VOICE_TTS_KEY", "local")
+
+    assert voice.tts_config()[3] == "alloy"
+
+    monkeypatch.setenv("VOICE_TTS_VOICE", "nova")
+    assert voice.tts_config()[3] == "nova"
+
+
+def test_voice_status_reports_tts_voices(client, monkeypatch):
+    clear_env(monkeypatch)
+    token = make_user(client)
+
+    body = client.get("/api/voice/status", headers=auth(token)).json()["tts"]
+    assert body["configured"] is False
+    assert body["model"] is None
+    assert body["voice"] is None
+    assert body["default_voice"] == "alloy"
+    assert "alloy" in body["voices"]
+
+    monkeypatch.setenv("VOICE_TTS_URL", "http://127.0.0.1:12002/v1/audio/speech")
+    monkeypatch.setenv("VOICE_TTS_KEY", "local")
+    body = client.get("/api/voice/status", headers=auth(token)).json()["tts"]
+    assert body["configured"] is True
+    assert body["model"] == "tts-1"
+    assert body["voice"] == "alloy"
+    assert body["default_voice"] == "alloy"
+
+    monkeypatch.setenv("VOICE_TTS_VOICE", "nova")
+    body = client.get("/api/voice/status", headers=auth(token)).json()["tts"]
+    assert body["voice"] == "nova"
+    assert body["default_voice"] == "alloy"
+    assert body["voices"] == list(voice.TTS_VOICES)
+
+
+def test_tts_cache_reuses_successful_response(client, monkeypatch, stub_provider):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("VOICE_TTS_URL", f"{stub_provider}/tts")
+    monkeypatch.setenv("VOICE_TTS_KEY", "test-key")
+    token = make_user(client)
+
+    def tts(text):
+        return client.post("/api/voice/tts", json={"text": text}, headers=auth(token))
+
+    assert tts("Hello cache.").status_code == 200
+    assert tts("Hello cache.").status_code == 200
+    assert StubProvider.hits["/tts"] == 1
+
+    assert tts("Different text.").status_code == 200
+    assert StubProvider.hits["/tts"] == 2
+
+    monkeypatch.setenv("VOICE_TTS_VOICE", "nova")
+    assert tts("Hello cache.").status_code == 200
+    assert StubProvider.hits["/tts"] == 3
+    assert json.loads(StubProvider.last_body)["voice"] == "nova"
+
+    assert tts("Hello cache.").status_code == 200
+    assert StubProvider.hits["/tts"] == 3
+
+
+def test_tts_failure_is_not_cached(client, monkeypatch, stub_provider):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("VOICE_TTS_URL", f"{stub_provider}/tts-fail")
+    monkeypatch.setenv("VOICE_TTS_KEY", "test-key")
+    token = make_user(client)
+
+    for _ in range(2):
+        response = client.post("/api/voice/tts", json={"text": "Hello."}, headers=auth(token))
+        assert response.status_code == 502
+
+    assert StubProvider.hits["/tts-fail"] == 2
+
+
+def test_tts_cache_is_bounded(monkeypatch, stub_provider):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("VOICE_TTS_URL", f"{stub_provider}/tts")
+    monkeypatch.setenv("VOICE_TTS_KEY", "test-key")
+
+    for index in range(voice.TTS_CACHE_MAX_ENTRIES + 1):
+        assert voice.speak(f"cache text {index}") is not None
+
+    assert StubProvider.hits["/tts"] == voice.TTS_CACHE_MAX_ENTRIES + 1
+    assert len(voice._tts_cache) == voice.TTS_CACHE_MAX_ENTRIES
+    assert ("tts-1", "alloy", "cache text 0") not in voice._tts_cache
+
+
+def test_tts_cache_expires(monkeypatch, stub_provider):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("VOICE_TTS_URL", f"{stub_provider}/tts")
+    monkeypatch.setenv("VOICE_TTS_KEY", "test-key")
+    monkeypatch.setattr(voice, "TTS_CACHE_TTL_SECONDS", 0.05)
+
+    assert voice.speak("expiring text") is not None
+    assert voice.speak("expiring text") is not None
+    assert StubProvider.hits["/tts"] == 1
+
+    time.sleep(0.1)
+    assert voice.speak("expiring text") is not None
+    assert StubProvider.hits["/tts"] == 2

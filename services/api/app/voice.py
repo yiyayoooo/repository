@@ -9,16 +9,27 @@ import binascii
 import http.client
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections import OrderedDict
 
 ASR_TIMEOUT_SECONDS = 20
 TTS_TIMEOUT_SECONDS = 20
 MAX_AUDIO_BYTES = 8 * 1024 * 1024
 MAX_TEXT_CHARS = 400
+
+DEFAULT_TTS_VOICE = "alloy"
+TTS_VOICES = ("alloy", "echo", "fable", "onyx", "nova", "shimmer")
+TTS_CACHE_MAX_ENTRIES = 64
+TTS_CACHE_TTL_SECONDS = 30 * 60
+
+# (model, voice, text) -> (expires_at, audio, mime)
+_tts_cache: OrderedDict[tuple[str, str, str], tuple[float, bytes, str]] = OrderedDict()
+_tts_cache_lock = threading.Lock()
 
 
 class AsrError(Exception):
@@ -88,7 +99,7 @@ def tts_config() -> tuple[str, str, str, str] | None:
         url,
         key,
         _env("VOICE_TTS_MODEL") or "tts-1",
-        _env("VOICE_TTS_VOICE") or "alloy",
+        _env("VOICE_TTS_VOICE") or DEFAULT_TTS_VOICE,
     )
 
 
@@ -101,8 +112,38 @@ def status() -> dict:
             "configured": bool(tts),
             "model": tts[2] if tts else None,
             "voice": tts[3] if tts else None,
+            "default_voice": DEFAULT_TTS_VOICE,
+            "voices": list(TTS_VOICES),
         },
     }
+
+
+def clear_tts_cache() -> None:
+    with _tts_cache_lock:
+        _tts_cache.clear()
+
+
+def _tts_cache_get(cache_key: tuple[str, str, str]) -> tuple[bytes, str] | None:
+    now = time.monotonic()
+    with _tts_cache_lock:
+        entry = _tts_cache.get(cache_key)
+        if entry is None:
+            return None
+        expires_at, audio, mime = entry
+        if expires_at <= now:
+            del _tts_cache[cache_key]
+            return None
+        _tts_cache.move_to_end(cache_key)
+        return audio, mime
+
+
+def _tts_cache_set(cache_key: tuple[str, str, str], audio: bytes, mime: str) -> None:
+    expires_at = time.monotonic() + TTS_CACHE_TTL_SECONDS
+    with _tts_cache_lock:
+        _tts_cache[cache_key] = (expires_at, audio, mime)
+        _tts_cache.move_to_end(cache_key)
+        while len(_tts_cache) > TTS_CACHE_MAX_ENTRIES:
+            _tts_cache.popitem(last=False)
 
 
 def decode_audio(data: str) -> bytes:
@@ -212,6 +253,11 @@ def speak(text: str) -> dict | None:
     if config is None:
         return None
     url, key, model, voice = config
+    cache_key = (model, voice, text)
+    cached = _tts_cache_get(cache_key)
+    if cached is not None:
+        audio, mime = cached
+        return {"audio": audio, "mime": mime}
     body = json.dumps(
         {
             "model": model,
@@ -239,4 +285,6 @@ def speak(text: str) -> dict | None:
         return None
     if not audio:
         return None
-    return {"audio": audio, "mime": content_type.split(";")[0].strip() or "audio/mpeg"}
+    mime = content_type.split(";")[0].strip() or "audio/mpeg"
+    _tts_cache_set(cache_key, audio, mime)
+    return {"audio": audio, "mime": mime}
