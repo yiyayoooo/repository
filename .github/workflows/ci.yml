@@ -106,3 +106,17 @@ jobs:
       - name: Build
         working-directory: apps/web
         run: npm run build
+
+  voice-agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run voice-agent unit tests
+        run: |
+          python -m pip install pytest==8.3.4
+          python -m pytest services/voice-agent/tests -q
+      - name: Build voice-agent image
+        run: docker build -t yiyayo-voice-agent services/voice-agent

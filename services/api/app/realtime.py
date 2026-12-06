@@ -31,7 +31,9 @@ def status() -> dict:
     }
 
 
-def create_token(user: dict, now: datetime | None = None) -> dict:
+def create_token(
+    user: dict, now: datetime | None = None, *, api_token: str | None = None
+) -> dict:
     cfg = config()
     if cfg is None:
         raise RuntimeError("livekit not configured")
@@ -41,13 +43,16 @@ def create_token(user: dict, now: datetime | None = None) -> dict:
     expires_at = issued_at + TOKEN_TTL_SECONDS
     room = f'yiyayo-{user["id"]}-{secrets.token_hex(4)}'
     identity = f'user-{user["id"]}-{secrets.token_hex(3)}'
+    metadata = {"user_id": user["id"], "room": room}
+    if api_token:
+        metadata["api_token"] = api_token
     payload = {
         "iss": key,
         "sub": identity,
         "nbf": issued_at,
         "exp": expires_at,
         "name": user.get("name") or identity,
-        "metadata": json.dumps({"user_id": user["id"], "room": room}, ensure_ascii=False),
+        "metadata": json.dumps(metadata, ensure_ascii=False),
         "video": {
             "room": room,
             "roomJoin": True,

@@ -145,3 +145,34 @@ browser SpeechRecognition API or a textarea. Scoring combines keyword hit ratio
 (70%) and text similarity to the prompt (30%); an empty transcript scores 0.
 Both types can be skipped; skipped activities are not included in the lesson
 score. Existing activity types are unchanged.
+
+## LiveKit voice agent (v1.4)
+
+`POST /api/realtime/token` returns `url`, `token`, `room`, `identity`,
+`expires_at`, `api_token`, and `api_token_expires_at`. The LiveKit token joins
+the room; `api_token` is a short-lived API bearer used by the voice agent.
+
+The LiveKit token metadata includes `user_id`, `room`, and `api_token`; the
+voice agent uses it to call `/api/tutor/turn`. The client also publishes a
+reliable JSON data message on topic `yiyayo` after joining (and after
+reconnecting), which covers rooms created before this metadata change:
+
+```json
+{"type": "auth", "api_token": "<api_token>"}
+```
+
+The voice agent publishes events on the same topic:
+
+```json
+{"type": "transcript", "role": "user", "text": "I go yesterday.", "final": true, "ts": "<ISO-8601>"}
+{"type": "transcript", "role": "assistant", "text": "Nice try. Use went here.", "final": true, "ts": "<ISO-8601>"}
+{"type": "latency", "asr_ms": 420, "tutor_ms": 610, "tts_ms": 180, "total_ms": 1210, "ts": "<ISO-8601>"}
+```
+
+Latency values are milliseconds. `asr_ms` is the STT transcription delay,
+`tutor_ms` is measured around `/api/tutor/turn`, `tts_ms` is the TTS first-byte
+delay, and `total_ms` runs from the final user transcript. Unavailable metrics
+are `0`. The agent does not log audio, transcripts, or tokens. If no auth
+message arrives within `AUTH_TIMEOUT_SECONDS`, the job shuts down with a clear
+log; tutor failures produce an English fallback line and do not crash the
+worker.

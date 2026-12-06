@@ -22,6 +22,7 @@ cd services/api && python -m pytest tests -q
 DATABASE_URL=postgresql://yiyayo:yiyayo@127.0.0.1:5432/yiyayo_test python -m pytest tests -q
 cd apps/web && npm run build
 cd apps/web && npm run e2e        # Playwright；临时 SQLite，不碰真实数据
+python -m pytest services/voice-agent/tests -q   # LiveKit Agent 纯单元测试
 ```
 
 新增列必须同时改 `SCHEMA` 和 `MIGRATIONS`，两种 dialect 都要跑测试。
@@ -35,6 +36,7 @@ cd apps/web && npm run e2e        # Playwright；临时 SQLite，不碰真实数
 - `services/api/app/llm.py`：OpenAI 兼容陪练，未配置/失败返回 `None`，路由降级脚本。
 - `services/api/app/voice.py`：OpenAI 兼容 ASR/TTS；ASR 默认 Groq `whisper-large-v3-turbo`（`GROQ_API_KEY`），未配置/失败返回 `None`，前端退回浏览器语音。
 - `services/voice-local/server.py`：本地语音服务，faster-whisper + edge-tts，暴露 OpenAI 兼容接口。
+- `services/voice-agent/agent.py`：LiveKit Agents 实时语音 worker；Silero VAD → Groq Whisper → `/api/tutor/turn` → TTS；通过 data channel 接收 `api_token`，发布 `transcript`/`latency`。
 - `services/api/app/mailer.py`：演示返回 token；生产替换 SMTP。
 - `services/api/app/seed_data.py`：24 节课，课程是数据。
 - `apps/web/lib/api.ts`：主 API 客户端；`auth-api.ts`、`content-api.ts` 分别管账号与课程后台。
@@ -62,4 +64,5 @@ cd apps/web && npm run e2e        # Playwright；临时 SQLite，不碰真实数
 - 语音：设置 `GROQ_API_KEY` 即启用 Groq ASR；`VOICE_ASR_*` / `VOICE_TTS_*` 可覆盖；ASR 未配置时 `/voice` 用浏览器 Web Speech。
 - Groq 的 Cloudflare 会拦 Python-urllib 默认 UA；`voice.py` 请求统一带 `User-Agent: yiyayo-api/1.3`。
 - 本地语音：`./scripts/voice-local.sh`（12002），首次 ASR 会下载 Whisper 模型；edge-tts 需要外网。
+- 实时语音 Agent：`docker compose --profile voice-agent up --build voice-agent`；需 LiveKit、Groq、TTS 配置。客户端连房后发送 `{"type":"auth","api_token":"..."}`，见 `docs/v1-contracts.md`。
 - Docker Compose 已提供，但当前沙箱无 Docker 权限，未验证。

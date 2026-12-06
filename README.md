@@ -2,7 +2,7 @@
 
 成人英语学习产品：考研英语二 / 职场 / 旅游 / 日常四条轨道，AI 语音陪练，订阅制（Free / Plus / Pro）。
 
-当前是 **v1.3 Web 演示版**：账号硬化、PostgreSQL、内容后台、LLM 陪练、语音对话都已接入。`/voice` 的 ASR 默认走 Groq `whisper-large-v3-turbo`，TTS 按 `VOICE_TTS_*` 配置、未配置时用浏览器朗读；按 ASR / 对话 / TTS 分段记录延迟，LiveKit 实时流尚未接入。
+当前是 **v1.3 Web 演示版 + v1.4 实时语音 Agent 服务**：账号硬化、PostgreSQL、内容后台、LLM 陪练、语音对话都已接入。`/voice` 的 ASR 默认走 Groq `whisper-large-v3-turbo`，TTS 按 `VOICE_TTS_*` 配置、未配置时用浏览器朗读；按 ASR / 对话 / TTS 分段记录延迟。`services/voice-agent` 提供 LiveKit 实时管线（VAD → Groq ASR → 陪练 → TTS），前端实时房间接入在 v1.4 后续 Issue。
 
 产品与架构规格在独立仓库 [`yiyayoooo/spec`](https://github.com/yiyayoooo/spec)，通过 git submodule 引用。
 
@@ -13,9 +13,10 @@ apps/web                 Next.js 15 前端（App Router + Tailwind 4）
 services/api             FastAPI 后端（SQLite / PostgreSQL）
 services/api/tests       pytest 接口测试
 services/voice-local     本地语音服务（faster-whisper + edge-tts）
+services/voice-agent     LiveKit 实时语音 Agent（Silero VAD + Groq ASR + TTS）
 scripts/dev.sh           一键启动前后端
 scripts/migrate_sqlite_to_pg.py  SQLite → PostgreSQL 数据迁移
-docker-compose.yml       Postgres + API + Web
+docker-compose.yml       Postgres + API + Web（可选 voice-agent profile）
 ```
 
 ## 本地运行
@@ -117,6 +118,8 @@ POST /api/tutor/turn                {text, persona, stage} → source: llm|scrip
 GET  /api/voice/status               ASR / TTS 配置状态
 POST /api/voice/transcribe          {audio_base64, mime, language?}
 POST /api/voice/tts                 {text} → {audio_base64, mime, latency_ms}
+GET  /api/realtime/status           LiveKit 配置状态
+POST /api/realtime/token            → LiveKit token + room + api_token
 GET  /api/growth/today
 GET  /api/growth/leaderboard
 POST /api/exams                     {track, count?}
@@ -143,6 +146,8 @@ POST /api/admin/lessons/{id}/publish {published}
 | `GROQ_API_KEY` | 设置后 ASR 默认用 Groq `whisper-large-v3-turbo` |
 | `VOICE_ASR_URL` / `VOICE_ASR_KEY` / `VOICE_ASR_MODEL` | 覆盖默认 ASR，接任意 OpenAI 兼容转写；留空且无 `GROQ_API_KEY` 时用浏览器识别 |
 | `VOICE_TTS_URL` / `VOICE_TTS_KEY` / `VOICE_TTS_MODEL` / `VOICE_TTS_VOICE` | OpenAI 兼容语音合成；留空用浏览器朗读 |
+| `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | LiveKit 项目凭据；留空禁用 `/api/realtime/token` |
+| `VOICE_TTS_BASE_URL` | 可选，LiveKit 语音 Agent 的 TTS API 根地址；也接受完整 `VOICE_TTS_URL` |
 | `VOICE_LOCAL_ASR_MODEL` / `VOICE_LOCAL_COMPUTE` | 本地语音服务的 Whisper 模型（默认 `tiny.en`）与量化方式（默认 `int8`） |
 
 ## 语音（Groq ASR）
@@ -186,6 +191,9 @@ DATABASE_URL=postgresql://yiyayo:yiyayo@127.0.0.1:5432/yiyayo_test python -m pyt
 
 # Supabase
 DATABASE_URL='postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/yiyayo_test?sslmode=require' python -m pytest tests -q
+
+# LiveKit voice agent（纯单元测试，不需要 LiveKit 服务）
+python -m pytest services/voice-agent/tests -q
 ```
 
 覆盖：健康检查、注册/登录/重复邮箱、游客升级、验证/重置/改密/会话、限流、四类判分、结算与每日任务、模考、周榜、课程后台、LLM 成功与降级、语音 ASR/TTS 成功与降级。
@@ -196,9 +204,10 @@ DATABASE_URL='postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supab
 - 限流为单实例内存；多副本需换 Redis。
 - LLM 默认未配置；配置后仍保留脚本降级。
 - Groq ASR 需要 `GROQ_API_KEY` 与外网；未配置时 `/voice` 退回浏览器识别。
-- 本地语音默认 `tiny.en`，只覆盖英文；edge-tts 依赖外网；LiveKit 实时流尚未接入。
+- 本地语音默认 `tiny.en`，只覆盖英文；edge-tts 依赖外网。
 - 服务端语音未配置时，`/voice` 自动退回浏览器识别与朗读。
-- 语音走浏览器 Web Speech API（Chrome/Edge），App 内计划接 LiveKit + 自建 ASR/TTS。
+- LiveKit 实时语音 Agent 需要 LiveKit、Groq、TTS 凭据；`docker compose --profile voice-agent up --build voice-agent` 启动，协议见 `docs/v1-contracts.md`。
+- `/voice` 仍走浏览器 Web Speech API（Chrome/Edge）；实时房间 UI 待接入 `services/voice-agent`。
 - 支付为模拟切换，未接微信/支付宝/IAP/Stripe。
 - Docker Compose 已提供，当前沙箱无 Docker 权限，未实跑。
 
