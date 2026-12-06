@@ -132,3 +132,16 @@ target track from `goal`, closest CEFR uncompleted lesson (or the lowest recent
 score when all are completed), and persona from goal. With no lessons the lesson
 task links to `/learn`; with no due items the review task is omitted. Existing
 `tasks`, counts, and XP are unchanged.
+
+## Listening and shadowing (v1.5)
+
+`listen` activities carry `audio` (English text) and a nested `question` of type
+`choice` or `fill`. The client plays `audio` with server TTS when configured,
+otherwise browser speech, then submits the nested answer to `/answer`.
+
+`shadow` activities carry an English `prompt` and `keywords` (plus optional
+`min_hits`). The client records with server ASR when configured, otherwise the
+browser SpeechRecognition API or a textarea. Scoring combines keyword hit ratio
+(70%) and text similarity to the prompt (30%); an empty transcript scores 0.
+Both types can be skipped; skipped activities are not included in the lesson
+score. Existing activity types are unchanged.

@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ensureUser, Lesson, notifyUserChanged } from "@/lib/api";
-import { useSpeechInput } from "@/lib/useSpeech";
+import { speak, useSpeechInput } from "@/lib/useSpeech";
+import { VoiceApiError, voiceApi, VoiceStatus } from "@/lib/voice-api";
 
 type Feedback = { correct: boolean; score: number; expected: string; explain: string };
 
@@ -13,7 +14,21 @@ const typeLabel: Record<string, string> = {
   fill: "填空",
   order: "排序",
   retell: "复述",
+  listen: "听力",
+  shadow: "跟读",
 };
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      resolve(result.includes(",") ? result.split(",")[1] : result);
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
 
 export default function LessonPage() {
   const params = useParams();
@@ -24,17 +39,29 @@ export default function LessonPage() {
   const [fill, setFill] = useState("");
   const [order, setOrder] = useState<string[]>([]);
   const [retell, setRetell] = useState("");
+  const [shadow, setShadow] = useState("");
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [results, setResults] = useState<number[]>([]);
   const [finished, setFinished] = useState<null | { xp: number; streak: number; score: number }>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const chunks = useRef<Blob[]>([]);
   const { supported: micSupported, listening, start: startMic, stop: stopMic } = useSpeechInput((text) =>
     setRetell(text)
   );
+  const shadowSpeech = useSpeechInput((text) => setShadow(text));
 
   useEffect(() => {
-    ensureUser().catch(() => undefined);
+    ensureUser()
+      .then(() => voiceApi.status())
+      .then(setVoiceStatus)
+      .catch(() => setVoiceStatus(null));
     api
       .lesson(lessonId)
       .then(setLesson)
@@ -43,21 +70,34 @@ export default function LessonPage() {
 
   const activity = lesson?.activities[index];
   const progress = lesson ? ((index + (feedback ? 1 : 0)) / lesson.activities.length) * 100 : 0;
+  const listenQuestion = activity?.type === "listen" ? activity.question : undefined;
+  const isChoice =
+    activity?.type === "choice" ||
+    (activity?.type === "listen" && listenQuestion?.type === "choice");
+  const isFill =
+    activity?.type === "fill" || (activity?.type === "listen" && listenQuestion?.type === "fill");
+  const choiceOptions = isChoice
+    ? activity?.type === "listen"
+      ? listenQuestion?.options
+      : activity?.options
+    : undefined;
 
   const answer = useMemo(() => {
     if (!activity) return null;
-    if (activity.type === "choice") return choice;
-    if (activity.type === "fill") return fill;
+    if (isChoice) return choice;
+    if (isFill) return fill;
     if (activity.type === "order") return order;
+    if (activity.type === "shadow") return shadow;
     return retell;
-  }, [activity, choice, fill, order, retell]);
+  }, [activity, choice, fill, isChoice, isFill, order, retell, shadow]);
 
   const canCheck =
     activity &&
-    ((activity.type === "choice" && choice !== null) ||
-      (activity.type === "fill" && fill.trim().length > 0) ||
+    ((isChoice && choice !== null) ||
+      (isFill && fill.trim().length > 0) ||
       (activity.type === "order" && order.length === (activity.items?.length ?? 0)) ||
-      (activity.type === "retell" && retell.trim().length > 0));
+      (activity.type === "retell" && retell.trim().length > 0) ||
+      (activity.type === "shadow" && shadow.trim().length > 0));
 
   async function check() {
     if (!activity || !canCheck) return;
@@ -76,11 +116,14 @@ export default function LessonPage() {
 
   async function next() {
     if (!lesson) return;
+    stopShadowRecording();
     setFeedback(null);
     setChoice(null);
     setFill("");
     setOrder([]);
     setRetell("");
+    setShadow("");
+    setNotice("");
     if (index + 1 < lesson.activities.length) {
       setIndex(index + 1);
       return;
@@ -96,6 +139,86 @@ export default function LessonPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function playAudio(text: string) {
+    if (!text || playing) return;
+    setPlaying(true);
+    setNotice("");
+    try {
+      if (voiceStatus?.tts.configured) {
+        const speech = await voiceApi.speak(text);
+        const audio = new Audio(`data:${speech.mime};base64,${speech.audio_base64}`);
+        audio.onended = () => setPlaying(false);
+        audio.onerror = () => setPlaying(false);
+        await audio.play().catch(() => setPlaying(false));
+      } else {
+        speak(text);
+        setPlaying(false);
+      }
+    } catch {
+      setNotice("播放失败，可以重试。");
+      setPlaying(false);
+    }
+  }
+
+  async function startShadowRecording() {
+    if (recording || transcribing || feedback) return;
+    setNotice("");
+    if (voiceStatus?.asr.configured) {
+      if (!navigator.mediaDevices || typeof MediaRecorder === "undefined") {
+        setNotice("当前浏览器不支持录音，请直接输入。");
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : "";
+        const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+        chunks.current = [];
+        rec.ondataavailable = (event) => {
+          if (event.data.size > 0) chunks.current.push(event.data);
+        };
+        rec.onstop = async () => {
+          stream.getTracks().forEach((track) => track.stop());
+          setRecording(false);
+          const blob = new Blob(chunks.current, { type: rec.mimeType || "audio/webm" });
+          if (!blob.size) {
+            setNotice("没有录到声音，请重试或直接输入。");
+            return;
+          }
+          setTranscribing(true);
+          try {
+            const audio = await blobToBase64(blob);
+            const result = await voiceApi.transcribe(audio, blob.type || "audio/webm");
+            setShadow(result.text);
+            setNotice("识别完成，可以修改文本后检查。");
+          } catch (error) {
+            setNotice(error instanceof VoiceApiError ? error.message : "语音识别失败，请直接输入。");
+          } finally {
+            setTranscribing(false);
+          }
+        };
+        rec.start();
+        recorder.current = rec;
+        setRecording(true);
+      } catch {
+        setNotice("没有拿到麦克风权限，请允许后重试或直接输入。");
+      }
+      return;
+    }
+    if (shadowSpeech.supported) {
+      shadowSpeech.start();
+      return;
+    }
+    setNotice("服务端 ASR 未配置，且浏览器不支持语音输入，请直接输入文本。");
+  }
+
+  function stopShadowRecording() {
+    if (recorder.current?.state === "recording") recorder.current.stop();
+    if (shadowSpeech.listening) shadowSpeech.stop();
+    setRecording(false);
   }
 
   if (error && !lesson) {
@@ -149,11 +272,33 @@ export default function LessonPage() {
       </div>
 
       <div className="card mt-4 p-7">
-        <h1 data-testid="activity-prompt" className="font-display text-2xl font-bold leading-snug">{activity.prompt}</h1>
+        <h1 data-testid="activity-prompt" className="font-display text-2xl font-bold leading-snug">
+          {activity.type === "shadow" ? "跟读下面的句子" : activity.prompt}
+        </h1>
 
-        {activity.type === "choice" && (
+        {activity.type === "listen" && (
+          <div className="mt-6 rounded-xl border border-[var(--line)] bg-[var(--paper-2)] p-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => playAudio(activity.audio || "")}
+                disabled={playing || !!feedback}
+                data-testid="listen-play"
+                className="btn btn-ghost px-4 py-2 text-sm disabled:opacity-40"
+              >
+                {playing ? "播放中…" : "▶ 播放录音"}
+              </button>
+              <span className="text-xs text-[var(--muted)]">
+                {voiceStatus?.tts.configured ? "服务端语音" : "浏览器语音"} · 可重播
+              </span>
+            </div>
+            {notice && <div className="mt-2 text-xs text-[var(--accent)]">{notice}</div>}
+          </div>
+        )}
+
+        {isChoice && (
           <div className="mt-6 space-y-3">
-            {activity.options?.map((option, i) => (
+            {choiceOptions?.map((option, i) => (
               <button
                 key={option}
                 data-testid={`choice-option-${i}`}
@@ -172,7 +317,7 @@ export default function LessonPage() {
           </div>
         )}
 
-        {activity.type === "fill" && (
+        {isFill && (
           <input
             value={fill}
             data-testid="fill-input"
@@ -181,6 +326,57 @@ export default function LessonPage() {
             placeholder="输入答案"
             className="mt-6 w-full rounded-xl border border-[var(--line)] bg-white px-4 py-3 outline-none focus:border-[var(--ink)]"
           />
+        )}
+
+        {activity.type === "shadow" && (
+          <div className="mt-6 space-y-3">
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-2)] p-4">
+              <div className="text-xs text-[var(--muted)]">跟读句子</div>
+              <p className="mt-1 font-medium leading-relaxed">{activity.prompt}</p>
+              <button
+                type="button"
+                onClick={() => playAudio(activity.prompt)}
+                disabled={playing || !!feedback}
+                className="mt-2 text-xs text-[var(--muted)] underline disabled:opacity-40"
+              >
+                🔊 听示范
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={recording || shadowSpeech.listening ? stopShadowRecording : startShadowRecording}
+                disabled={!!feedback || transcribing}
+                data-testid="shadow-record"
+                className={`btn px-4 py-2 text-sm ${
+                  recording || shadowSpeech.listening ? "btn-accent" : "btn-ghost"
+                }`}
+              >
+                {transcribing
+                  ? "识别中…"
+                  : recording || shadowSpeech.listening
+                    ? "■ 停止录音"
+                    : "🎤 录音跟读"}
+              </button>
+              <span className="chip text-[11px]">
+                {voiceStatus?.asr.configured
+                  ? "服务端 ASR"
+                  : shadowSpeech.supported
+                    ? "浏览器语音"
+                    : "手动输入"}
+              </span>
+            </div>
+            <textarea
+              value={shadow}
+              data-testid="shadow-input"
+              onChange={(e) => setShadow(e.target.value)}
+              disabled={!!feedback}
+              rows={3}
+              placeholder="录音后会自动填入识别文本，也可以直接输入"
+              className="w-full rounded-xl border border-[var(--line)] bg-white px-4 py-3 outline-none focus:border-[var(--ink)]"
+            />
+            {notice && <div className="text-xs text-[var(--muted)]">{notice}</div>}
+          </div>
         )}
 
         {activity.type === "order" && (
@@ -287,6 +483,18 @@ export default function LessonPage() {
             </button>
           )}
         </div>
+
+        {(activity.type === "listen" || activity.type === "shadow") && !feedback && (
+          <button
+            type="button"
+            onClick={next}
+            disabled={busy}
+            data-testid="skip-activity"
+            className="mt-3 w-full text-xs text-[var(--muted)] underline disabled:opacity-40"
+          >
+            暂时跳过这题
+          </button>
+        )}
       </div>
 
       <div className="mt-4 flex flex-wrap gap-2 text-xs text-[var(--muted)]">
