@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, ensureUser, notifyUserChanged, User } from "@/lib/api";
+import { api, ensureUser, notifyUserChanged, Quota, User } from "@/lib/api";
+import { QuotaMeter } from "@/components/quota";
 
 type Plan = {
   id: string;
@@ -15,14 +16,20 @@ type Plan = {
 export default function PricingPage() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [user, setUser] = useState<User | null>(null);
+  const [quota, setQuota] = useState<Quota | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
 
   useEffect(() => {
     Promise.all([api.plans(), ensureUser()])
-      .then(([p, u]) => {
+      .then(async ([p, u]) => {
         setPlans(p.plans);
         setUser(u);
+        try {
+          setQuota(await api.quota());
+        } catch {
+          setQuota(null);
+        }
       })
       .catch(() => undefined);
   }, []);
@@ -34,6 +41,11 @@ export default function PricingPage() {
       const res = await api.subscribe(plan);
       setUser(res.user);
       notifyUserChanged();
+      try {
+        setQuota(await api.quota());
+      } catch {
+        setQuota(null);
+      }
       setNotice(plan === "free" ? "已切换到 Free 计划。" : `已开通 ${plan.toUpperCase()}（演示环境，不会真实扣费）。`);
     } catch {
       setNotice("操作失败，请重试。");
@@ -49,6 +61,9 @@ export default function PricingPage() {
         <p className="mt-3 text-[var(--muted)]">
           免费层每天 1 节课 + 3 分钟 AI 对话。订阅解锁更多课程与对话时长，随时可取消。
         </p>
+        <div className="mt-4 flex justify-center">
+          <QuotaMeter quota={quota} />
+        </div>
       </div>
 
       {notice && <div className="mx-auto mt-6 max-w-xl rounded-xl bg-[var(--green)]/10 px-4 py-3 text-center text-sm text-[var(--green)]">{notice}</div>}

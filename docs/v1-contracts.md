@@ -218,6 +218,60 @@ week minus last week for `lessons`, `answers`, `tutor_turns`, `xp`, and
 Canvas 2D API; the download button uses `canvas.toBlob()` and a local blob URL,
 so no external image service is involved.
 
+## Free quota (v1.6)
+
+Free-plan limits are enforced by the API, not only the UI: one completed lesson
+and 180 seconds of AI usage per UTC day. `admin`, `plus`, and `pro` are
+unlimited. The counters live in `daily_activity.lessons` and
+`daily_activity.ai_seconds`; the day rolls over at 00:00 UTC.
+
+`GET /api/quota` returns the current usage:
+
+```json
+{
+  "day": "2026-12-06",
+  "plan": "free",
+  "role": "learner",
+  "unlimited": false,
+  "lessons_used": 0,
+  "lessons_limit": 1,
+  "lessons_remaining": 1,
+  "ai_seconds_used": 0,
+  "ai_seconds_limit": 180,
+  "ai_seconds_remaining": 180,
+  "upgrade_url": "/pricing"
+}
+```
+
+`lessons_limit`, `lessons_remaining`, `ai_seconds_limit`, and
+`ai_seconds_remaining` are `null` for unlimited users.
+
+`POST /api/lessons/{id}/complete` consumes one lesson before recording the
+attempt. `POST /api/tutor/turn`, `POST /api/voice/transcribe`, and
+`POST /api/voice/tts` accept an optional `duration_ms` and consume
+`ceil(duration_ms / 1000)` AI seconds. The web client sends the recorded audio
+duration for transcription and the elapsed time between tutor turns; the
+realtime voice agent sends the time since its previous turn.
+
+When a limit would be exceeded the API returns HTTP 402 with the same object
+both at the top level and under `detail`:
+
+```json
+{
+  "code": "quota",
+  "resource": "lesson",
+  "limit": 1,
+  "used": 1,
+  "upgrade_url": "/pricing",
+  "message": "免费版每天最多完成 1 节课，升级后不限课程。",
+  "detail": {"code": "quota", "resource": "lesson", "limit": 1, "used": 1, "upgrade_url": "/pricing", "message": "免费版每天最多完成 1 节课，升级后不限课程。"}
+}
+```
+
+The web UI shows remaining quota on `/learn`, `/tutor`, `/voice`, and
+`/pricing`, and renders a quota notice with an upgrade link when the API
+returns 402.
+
 ## LiveKit voice agent (v1.4)
 
 `POST /api/realtime/token` returns `url`, `token`, `room`, `identity`,

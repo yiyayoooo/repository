@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, ensureUser, Lesson, notifyUserChanged } from "@/lib/api";
+import { ApiError, api, ensureUser, Lesson, notifyUserChanged, Quota } from "@/lib/api";
+import { QuotaMeter, QuotaNotice } from "@/components/quota";
 import { speak, useSpeechInput } from "@/lib/useSpeech";
 import { VoiceApiError, voiceApi, VoiceStatus } from "@/lib/voice-api";
 
@@ -46,6 +47,8 @@ export default function LessonPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [quota, setQuota] = useState<Quota | null>(null);
+  const [quotaError, setQuotaError] = useState("");
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null);
   const [playing, setPlaying] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -57,9 +60,20 @@ export default function LessonPage() {
   );
   const shadowSpeech = useSpeechInput((text) => setShadow(text));
 
+  async function loadQuota() {
+    try {
+      setQuota(await api.quota());
+    } catch {
+      // the completion endpoint still enforces the quota
+    }
+  }
+
   useEffect(() => {
     ensureUser()
-      .then(() => voiceApi.status())
+      .then(async () => {
+        await loadQuota();
+        return voiceApi.status();
+      })
       .then(setVoiceStatus)
       .catch(() => setVoiceStatus(null));
     api
@@ -129,15 +143,21 @@ export default function LessonPage() {
       return;
     }
     setBusy(true);
+    setQuotaError("");
     try {
       const avg = Math.round(results.reduce((a, b) => a + b, 0) / Math.max(1, results.length));
       const res = await api.complete(lessonId, avg);
       notifyUserChanged();
       setFinished({ xp: res.xp_earned, streak: res.streak, score: res.score });
     } catch (e) {
-      setError(String(e));
+      if (e instanceof ApiError && e.status === 402) {
+        setQuotaError(e.message.replace(/^402:\s*/, ""));
+      } else {
+        setError(String(e));
+      }
     } finally {
       setBusy(false);
+      await loadQuota();
     }
   }
 
@@ -254,17 +274,25 @@ export default function LessonPage() {
 
   return (
     <div className="mx-auto max-w-2xl pt-4">
-      <div className="flex items-center justify-between text-sm">
+      <div className="flex items-center justify-between gap-2 text-sm">
         <Link href="/learn" className="text-[var(--muted)] hover:underline">
           ← 返回
         </Link>
-        <span className="text-[var(--muted)]">
-          {index + 1} / {lesson.activities.length}
-        </span>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <QuotaMeter quota={quota} />
+          <span className="text-[var(--muted)]">
+            {index + 1} / {lesson.activities.length}
+          </span>
+        </div>
       </div>
       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[var(--paper-2)]">
         <div className="h-full rounded-full bg-[var(--accent)] transition-all" style={{ width: `${progress}%` }} />
       </div>
+      {quotaError && (
+        <div className="mt-4">
+          <QuotaNotice message={quotaError} />
+        </div>
+      )}
 
       <div className="mt-6 flex items-center gap-2 text-xs text-[var(--muted)]">
         <span className="chip">{typeLabel[activity.type]}</span>

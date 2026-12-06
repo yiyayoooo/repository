@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { api, ensureUser, GrowthToday, LessonSummary, Track, User } from "@/lib/api";
+import { api, ensureUser, GrowthToday, LessonSummary, Quota, Track, User } from "@/lib/api";
+import { QuotaMeter } from "@/components/quota";
 
 export default function LearnPage() {
   const [user, setUser] = useState<User | null>(null);
@@ -10,6 +11,7 @@ export default function LearnPage() {
   const [lessons, setLessons] = useState<LessonSummary[]>([]);
   const [completed, setCompleted] = useState<Set<string>>(new Set());
   const [growth, setGrowth] = useState<GrowthToday | null>(null);
+  const [quota, setQuota] = useState<Quota | null>(null);
   const [active, setActive] = useState("kaoyan");
   const [loading, setLoading] = useState(true);
 
@@ -19,13 +21,20 @@ export default function LearnPage() {
     if (track) setActive(track);
     (async () => {
       const u = await ensureUser();
-      const [t, l, m, g] = await Promise.all([api.tracks(), api.lessons(), api.me(), api.growthToday()]);
+      const [t, l, m, g, q] = await Promise.all([
+        api.tracks(),
+        api.lessons(),
+        api.me(),
+        api.growthToday(),
+        api.quota().catch(() => null),
+      ]);
       if (!active) return;
       setUser(u);
       setTracks(t.tracks);
       setLessons(l.lessons);
       setCompleted(new Set(m.attempts.map((a) => a.lesson_id)));
       setGrowth(g);
+      setQuota(q);
     })()
       .catch(() => undefined)
       .finally(() => {
@@ -43,6 +52,9 @@ export default function LearnPage() {
 
   return (
     <div data-testid="learn-page" className="space-y-8 pt-4">
+      <div className="flex justify-end">
+        <QuotaMeter quota={quota} />
+      </div>
       <section className="grid gap-4 md:grid-cols-3">
         <div className="card p-5">
           <div className="text-sm text-[var(--muted)]">今天的学习</div>
