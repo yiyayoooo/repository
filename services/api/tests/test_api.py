@@ -30,7 +30,7 @@ def test_health(client):
 
     health = client.get("/api/health").json()
     expected = "postgresql" if os.environ.get("DATABASE_URL", "").startswith("postgres") else "sqlite"
-    assert health["version"] == "1.1.0"
+    assert health["version"] == "1.2.0"
     assert health["db"] == expected
 
 

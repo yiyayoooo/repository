@@ -245,7 +245,7 @@ def health() -> dict:
     return {
         "ok": db != "down",
         "service": "yiyayo-api",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "db": db,
         "time": datetime.now(timezone.utc).isoformat(),
     }
