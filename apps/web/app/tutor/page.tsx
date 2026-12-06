@@ -22,12 +22,22 @@ export default function TutorPage() {
   const [started, setStarted] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const bottom = useRef<HTMLDivElement>(null);
+  const autoStarted = useRef(false);
   const { supported: micSupported, listening, start: startMic, stop: stopMic } = useSpeechInput((text) =>
     setInput(text)
   );
 
   useEffect(() => {
-    ensureUser().catch(() => undefined);
+    ensureUser()
+      .then(() => {
+        if (autoStarted.current) return;
+        const requested = new URLSearchParams(window.location.search).get("persona");
+        if (requested && personas.some((item) => item.id === requested)) {
+          autoStarted.current = true;
+          start(requested).catch(() => undefined);
+        }
+      })
+      .catch(() => undefined);
     return () => stopSpeaking();
   }, []);
 

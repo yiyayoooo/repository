@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from . import tutor_engine
 from . import mailer, observability, ratelimit, realtime, review, voice
+from . import plan as daily_plan
 from .database import insert_returning_id
 from .db import (
     award_bonuses,
@@ -693,15 +694,48 @@ def week_start() -> str:
 
 @app.get("/api/growth/today")
 def growth_today(user=Depends(get_user)) -> dict:
+    now = datetime.now(timezone.utc)
     with get_db() as conn:
         row = record_activity(conn, user["id"])
         week_xp = conn.execute(
             "SELECT COALESCE(SUM(xp), 0) AS xp FROM daily_activity WHERE user_id = ? AND day >= ?",
             (user["id"], week_start()),
         ).fetchone()["xp"]
+        lessons = [
+            dict(item)
+            for item in conn.execute(
+                "SELECT id, track, title, cefr, sort FROM lessons WHERE status = 'published'"
+                " ORDER BY track, sort"
+            ).fetchall()
+        ]
+        attempts = [
+            dict(item)
+            for item in conn.execute(
+                "SELECT lesson_id, score, completed_at FROM attempts WHERE user_id = ?"
+                " ORDER BY completed_at ASC, id ASC",
+                (user["id"],),
+            ).fetchall()
+        ]
+        try:
+            due_reviews = conn.execute(
+                "SELECT COUNT(*) AS c FROM review_items WHERE user_id = ? AND due_at <= ?",
+                (user["id"], now.isoformat()),
+            ).fetchone()["c"]
+        except Exception:
+            due_reviews = 0
+    plan = daily_plan.build_plan(
+        goal=user["goal"],
+        cefr=user["cefr"],
+        lessons=lessons,
+        attempts=attempts,
+        due_reviews=due_reviews,
+        streak=user["streak"],
+        now=now,
+    )
     return {
         "date": today_str(),
         "tasks": daily_tasks(row),
+        "plan": plan,
         "lessons": row["lessons"],
         "answers": row["answers"],
         "tutor_turns": row["tutor_turns"],

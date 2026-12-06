@@ -121,3 +121,14 @@ transcripts are not logged.
 `GET /api/admin/metrics` (admin only) returns in-process provider metrics:
 `{providers: {asr|llm|tts: {count, success, failure, avg_latency_ms, p95_latency_ms}}, request_id_header}`.
 Metrics are per process and reset on restart.
+
+## Daily plan (v1.5)
+
+`GET /api/growth/today` adds `plan: {tasks, source: "rules", goal, cefr}`.
+`tasks` contains `review` when due review items exist, then `lesson`, then
+`tutor`. Each task has `id`, `kind`, `title`, `reason`, and `href`; review adds
+`count`, lesson adds `lesson_id`, tutor adds `persona`. Rules are deterministic:
+target track from `goal`, closest CEFR uncompleted lesson (or the lowest recent
+score when all are completed), and persona from goal. With no lessons the lesson
+task links to `/learn`; with no due items the review task is omitted. Existing
+`tasks`, counts, and XP are unchanged.
