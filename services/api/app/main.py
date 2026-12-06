@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from . import tutor_engine
-from . import mailer, observability, ratelimit, realtime, review, voice
+from . import mailer, observability, ratelimit, realtime, review, voice, voice_sessions
 from . import plan as daily_plan
 from .database import insert_returning_id
 from .db import (
@@ -126,6 +126,19 @@ class VoiceIn(BaseModel):
 
 class SpeechIn(BaseModel):
     text: str
+
+
+class VoiceSessionIn(BaseModel):
+    room: str
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    turns: int = 0
+    asr_ms: int = 0
+    llm_ms: int = 0
+    tts_ms: int = 0
+    total_ms: int = 0
+    error: str | None = None
+    transcript: str | None = None
 
 
 class SubscribeIn(BaseModel):
@@ -669,6 +682,33 @@ def voice_tts(body: SpeechIn, user=Depends(get_user)) -> dict:
     }
 
 
+@app.post("/api/voice/sessions")
+def voice_session_create(body: VoiceSessionIn, user=Depends(get_user)) -> dict:
+    with get_db() as conn:
+        session = voice_sessions.create_session(
+            conn,
+            user["id"],
+            room=body.room,
+            started_at=body.started_at,
+            ended_at=body.ended_at,
+            turns=body.turns,
+            asr_ms=body.asr_ms,
+            llm_ms=body.llm_ms,
+            tts_ms=body.tts_ms,
+            total_ms=body.total_ms,
+            error=body.error,
+            transcript=body.transcript,
+        )
+    return {"session": session}
+
+
+@app.get("/api/voice/sessions")
+def voice_session_list(limit: int = 20, user=Depends(get_user)) -> dict:
+    with get_db() as conn:
+        sessions = voice_sessions.list_sessions(conn, user["id"], limit)
+    return {"sessions": sessions}
+
+
 @app.get("/api/realtime/status")
 def realtime_status(user=Depends(get_user)) -> dict:
     return realtime.status()
@@ -974,6 +1014,7 @@ def admin_stats() -> dict:
             "SELECT u.name, a.lesson_id, a.score, a.completed_at FROM attempts a JOIN users u ON u.id = a.user_id"
             " ORDER BY a.id DESC LIMIT 10"
         ).fetchall()
+        voice = voice_sessions.aggregate(conn)
     return {
         "users": users,
         "registered": registered,
@@ -985,6 +1026,8 @@ def admin_stats() -> dict:
         "plans": {r["plan"]: r["c"] for r in plans},
         "lessons_by_track": {r["track"]: r["c"] for r in lessons},
         "recent": [dict(r) for r in recent],
+        "voice_sessions": voice["sessions"],
+        "voice": voice,
     }
 
 

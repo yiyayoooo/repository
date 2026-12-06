@@ -1,12 +1,46 @@
 import { getToken } from "@/lib/api";
+import type { RealtimeToken } from "@/lib/livekit";
 
 export type VoiceStatus = {
   asr: { configured: boolean; model: string | null };
   tts: { configured: boolean; model: string | null; voice: string | null };
 };
 
+export type RealtimeConfig = {
+  configured: boolean;
+  url: string | null;
+  token_ttl_seconds: number;
+};
+
 export type Transcript = { text: string; latency_ms: number; source: string };
 export type Speech = { audio_base64: string; mime: string; latency_ms: number; source: string };
+
+export type VoiceSessionInput = {
+  room: string;
+  started_at?: string;
+  ended_at?: string;
+  turns?: number;
+  asr_ms?: number;
+  llm_ms?: number;
+  tts_ms?: number;
+  total_ms?: number;
+  error?: string;
+  transcript?: string;
+};
+
+export type VoiceSession = VoiceSessionInput & {
+  id: string;
+  user_id: number;
+  started_at: string;
+  ended_at: string | null;
+  turns: number;
+  asr_ms: number;
+  llm_ms: number;
+  tts_ms: number;
+  total_ms: number;
+  error: string | null;
+  transcript: string | null;
+};
 
 export class VoiceApiError extends Error {
   status: number;
@@ -44,6 +78,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const voiceApi = {
   status: () => request<VoiceStatus>("/api/voice/status"),
+  realtimeStatus: () => request<RealtimeConfig>("/api/realtime/status"),
+  realtimeToken: () => request<RealtimeToken>("/api/realtime/token", { method: "POST" }),
   transcribe: (audioBase64: string, mime: string) =>
     request<Transcript>("/api/voice/transcribe", {
       method: "POST",
@@ -54,4 +90,11 @@ export const voiceApi = {
       method: "POST",
       body: JSON.stringify({ text }),
     }),
+  createSession: (session: VoiceSessionInput, keepalive = false) =>
+    request<{ session: VoiceSession }>("/api/voice/sessions", {
+      method: "POST",
+      body: JSON.stringify(session),
+      keepalive,
+    }),
+  sessions: (limit = 20) => request<{ sessions: VoiceSession[] }>(`/api/voice/sessions?limit=${limit}`),
 };

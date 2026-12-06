@@ -126,6 +126,20 @@ def _schema(dialect: str) -> list[str]:
           updated_at TEXT NOT NULL,
           UNIQUE (user_id, lesson_id, activity_index)
         )""",
+        """CREATE TABLE IF NOT EXISTS voice_sessions (
+          id TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          room TEXT NOT NULL,
+          started_at TEXT NOT NULL,
+          ended_at TEXT,
+          turns INTEGER NOT NULL DEFAULT 0,
+          asr_ms INTEGER NOT NULL DEFAULT 0,
+          llm_ms INTEGER NOT NULL DEFAULT 0,
+          tts_ms INTEGER NOT NULL DEFAULT 0,
+          total_ms INTEGER NOT NULL DEFAULT 0,
+          error TEXT,
+          transcript TEXT
+        )""",
     ]
 
 
@@ -152,6 +166,7 @@ INDEXES = [
     "CREATE INDEX IF NOT EXISTS attempts_user ON attempts(user_id)",
     "CREATE INDEX IF NOT EXISTS daily_activity_day ON daily_activity(day)",
     "CREATE INDEX IF NOT EXISTS review_items_due ON review_items(user_id, due_at)",
+    "CREATE INDEX IF NOT EXISTS voice_sessions_user ON voice_sessions(user_id, started_at)",
 ]
 
 

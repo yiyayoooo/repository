@@ -39,4 +39,11 @@ test("voice page falls back to browser speech when server ASR is not configured"
   await expect(browserButton).toHaveText("■");
 
   await expect(page.getByTestId("voice-notice")).toHaveCount(0);
+
+  // No LiveKit credentials in the E2E API, so the realtime token endpoint
+  // returns 503 and the page must fall back to the recording upload flow.
+  await page.getByTestId("voice-realtime-start").click();
+  await expect(page.getByTestId("voice-realtime-status")).toHaveText("实时：已断开");
+  await expect(page.getByTestId("voice-notice")).toContainText("已回到录音上传模式");
+  await expect(page.getByTestId("voice-record")).toBeDisabled();
 });
