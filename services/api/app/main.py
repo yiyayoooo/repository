@@ -678,12 +678,13 @@ def realtime_status(user=Depends(get_user)) -> dict:
 def realtime_token(user=Depends(get_user)) -> dict:
     if not realtime.configured():
         raise HTTPException(status_code=503, detail="livekit not configured")
-    result = realtime.create_token(user)
     now = datetime.now(timezone.utc)
     with get_db() as conn:
-        result["api_token"] = issue_token(
+        api_token = issue_token(
             conn, user["id"], timedelta(seconds=realtime.API_TOKEN_TTL_SECONDS)
         )
+    result = realtime.create_token(user, api_token=api_token)
+    result["api_token"] = api_token
     result["api_token_expires_at"] = (
         now + timedelta(seconds=realtime.API_TOKEN_TTL_SECONDS)
     ).isoformat()

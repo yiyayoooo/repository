@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -85,6 +86,10 @@ def test_token_grants_are_scoped_and_short_lived(client, monkeypatch):
         "canSubscribe": True,
         "canPublishData": True,
     }
+    metadata = json.loads(payload["metadata"])
+    assert metadata["room"] == body["room"]
+    assert metadata["user_id"] == user_id
+    assert metadata["api_token"] == body["api_token"]
 
     me = client.get("/api/me", headers=auth(body["api_token"]))
     assert me.status_code == 200
