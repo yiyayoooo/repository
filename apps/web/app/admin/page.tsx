@@ -1,0 +1,126 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { api } from "@/lib/api";
+
+type Stats = {
+  users: number;
+  attempts: number;
+  avg_score: number;
+  plans: Record<string, number>;
+  lessons_by_track: Record<string, number>;
+  recent: { name: string; lesson_id: string; score: number; completed_at: string }[];
+};
+
+const trackName: Record<string, string> = {
+  kaoyan: "考研英语二",
+  workplace: "职场",
+  travel: "旅游",
+  daily: "日常",
+};
+
+export default function AdminPage() {
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api
+      .adminStats()
+      .then(setStats)
+      .catch((e) => setError(String(e)));
+  }, []);
+
+  if (error) return <div className="pt-20 text-center text-[var(--muted)]">后台数据加载失败：{error}</div>;
+  if (!stats) return <div className="pt-20 text-center text-[var(--muted)]">加载中…</div>;
+
+  const maxLessons = Math.max(1, ...Object.values(stats.lessons_by_track));
+
+  return (
+    <div className="space-y-8 pt-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-3xl font-bold">运营后台</h1>
+          <p className="mt-1 text-sm text-[var(--muted)]">演示数据 · 实时来自 API</p>
+        </div>
+        <span className="chip">只读视图</span>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-4">
+        {[
+          ["用户", stats.users],
+          ["完成课时", stats.attempts],
+          ["平均分", stats.avg_score],
+          ["付费用户", (stats.plans.plus ?? 0) + (stats.plans.pro ?? 0)],
+        ].map(([label, value]) => (
+          <div key={String(label)} className="card p-5">
+            <div className="text-sm text-[var(--muted)]">{label}</div>
+            <div className="font-display mt-1 text-3xl font-bold">{value}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="card p-5">
+          <div className="text-sm font-semibold">各轨道课时数</div>
+          <div className="mt-4 space-y-3">
+            {Object.entries(stats.lessons_by_track).map(([track, count]) => (
+              <div key={track}>
+                <div className="flex justify-between text-sm">
+                  <span>{trackName[track] ?? track}</span>
+                  <span className="text-[var(--muted)]">{count}</span>
+                </div>
+                <div className="mt-1 h-2 overflow-hidden rounded-full bg-[var(--paper-2)]">
+                  <div className="h-full rounded-full bg-[var(--ink)]" style={{ width: `${(count / maxLessons) * 100}%` }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="card p-5">
+          <div className="text-sm font-semibold">计划分布</div>
+          <div className="mt-4 space-y-3">
+            {Object.entries(stats.plans).map(([plan, count]) => (
+              <div key={plan} className="flex items-center justify-between rounded-lg bg-[var(--paper-2)] px-3 py-2 text-sm">
+                <span className="capitalize">{plan}</span>
+                <span className="font-semibold">{count}</span>
+              </div>
+            ))}
+            {Object.keys(stats.plans).length === 0 && <div className="text-sm text-[var(--muted)]">暂无数据</div>}
+          </div>
+        </div>
+      </div>
+
+      <div className="card overflow-hidden">
+        <div className="border-b border-[var(--line)] px-5 py-3 text-sm font-semibold">最近完成</div>
+        <table className="w-full text-left text-sm">
+          <thead className="bg-[var(--paper-2)] text-xs text-[var(--muted)]">
+            <tr>
+              <th className="px-5 py-2 font-medium">用户</th>
+              <th className="px-5 py-2 font-medium">课时</th>
+              <th className="px-5 py-2 font-medium">得分</th>
+              <th className="px-5 py-2 font-medium">时间</th>
+            </tr>
+          </thead>
+          <tbody>
+            {stats.recent.map((row, i) => (
+              <tr key={i} className="border-t border-[var(--line)]">
+                <td className="px-5 py-3">{row.name}</td>
+                <td className="px-5 py-3 text-[var(--muted)]">{row.lesson_id}</td>
+                <td className="px-5 py-3">{row.score}</td>
+                <td className="px-5 py-3 text-[var(--muted)]">{new Date(row.completed_at + "Z").toLocaleString("zh-CN")}</td>
+              </tr>
+            ))}
+            {stats.recent.length === 0 && (
+              <tr>
+                <td colSpan={4} className="px-5 py-6 text-center text-[var(--muted)]">
+                  还没有学习记录
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

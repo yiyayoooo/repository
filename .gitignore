@@ -1,0 +1,11 @@
+node_modules/
+.next/
+out/
+__pycache__/
+*.pyc
+.venv/
+data/*.db
+.env
+.DS_Store
+
+services/api/data/
