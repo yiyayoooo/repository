@@ -355,10 +355,10 @@ export default function VoicePage() {
       </div>
 
       <div className="mt-4 text-xs leading-6 text-[var(--muted)]">
-        服务端语音通过环境变量配置：`VOICE_ASR_URL` / `VOICE_ASR_KEY` / `VOICE_ASR_MODEL` 与
-        `VOICE_TTS_URL` / `VOICE_TTS_KEY` / `VOICE_TTS_MODEL` / `VOICE_TTS_VOICE`，接口兼容
-        OpenAI `audio/transcriptions` 与 `audio/speech`。下一阶段接 LiveKit 实时流与自建
-        SenseVoice / CosyVoice2。
+        ASR 默认用 Groq `whisper-large-v3-turbo`（设置 `GROQ_API_KEY`），可用 `VOICE_ASR_URL` /
+        `VOICE_ASR_KEY` / `VOICE_ASR_MODEL` 覆盖；TTS 通过 `VOICE_TTS_URL` / `VOICE_TTS_KEY` /
+        `VOICE_TTS_MODEL` / `VOICE_TTS_VOICE` 配置。接口兼容 OpenAI `audio/transcriptions` 与
+        `audio/speech`。下一阶段接 LiveKit 实时流与自建 SenseVoice / CosyVoice2。
       </div>
     </div>
   );

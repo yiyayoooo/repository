@@ -32,7 +32,7 @@ from .security import hash_password, verify_password
 
 logger = logging.getLogger("yiyayo.api")
 
-app = FastAPI(title="YiYaYo API", version="0.2.0")
+app = FastAPI(title="YiYaYo API", version="1.3.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -245,7 +245,7 @@ def health() -> dict:
     return {
         "ok": db != "down",
         "service": "yiyayo-api",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "db": db,
         "time": datetime.now(timezone.utc).isoformat(),
     }

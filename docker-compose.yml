@@ -16,7 +16,7 @@ services:
   api:
     build: ./services/api
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-yiyayo}:${POSTGRES_PASSWORD:-yiyayo}@db:5432/${POSTGRES_DB:-yiyayo}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-yiyayo}:${POSTGRES_PASSWORD:-yiyayo}@db:5432/${POSTGRES_DB:-yiyayo}}
       YIYAYO_SEED_ADMIN: "1"
       YIYAYO_EXPOSE_TOKENS: "1"
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@yiyayo.app}
@@ -26,7 +26,8 @@ services:
       LLM_MODEL: ${LLM_MODEL:-}
       VOICE_ASR_URL: ${VOICE_ASR_URL:-}
       VOICE_ASR_KEY: ${VOICE_ASR_KEY:-}
-      VOICE_ASR_MODEL: ${VOICE_ASR_MODEL:-whisper-1}
+      VOICE_ASR_MODEL: ${VOICE_ASR_MODEL:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
       VOICE_TTS_URL: ${VOICE_TTS_URL:-}
       VOICE_TTS_KEY: ${VOICE_TTS_KEY:-}
       VOICE_TTS_MODEL: ${VOICE_TTS_MODEL:-tts-1}

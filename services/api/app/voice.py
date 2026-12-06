@@ -1,4 +1,8 @@
-"""OpenAI-compatible speech adapters. Unconfigured or failing calls return None."""
+"""OpenAI-compatible speech adapters. Unconfigured or failing calls return None.
+
+ASR defaults to Groq's whisper-large-v3-turbo when GROQ_API_KEY is set; explicit
+VOICE_ASR_* variables override it with any OpenAI-compatible provider.
+"""
 
 import base64
 import binascii
@@ -6,6 +10,7 @@ import http.client
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -14,17 +19,53 @@ TTS_TIMEOUT_SECONDS = 20
 MAX_AUDIO_BYTES = 8 * 1024 * 1024
 MAX_TEXT_CHARS = 400
 
+# Groq sits behind Cloudflare, which rejects Python-urllib's default User-Agent.
+USER_AGENT = "yiyayo-api/1.3"
+GROQ_ASR_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+GROQ_ASR_MODEL = "whisper-large-v3-turbo"
+
+AUDIO_FILENAMES = {
+    "audio/webm": "audio.webm",
+    "audio/ogg": "audio.ogg",
+    "audio/mp4": "audio.mp4",
+    "audio/m4a": "audio.m4a",
+    "audio/x-m4a": "audio.m4a",
+    "audio/mpeg": "audio.mp3",
+    "audio/wav": "audio.wav",
+    "audio/x-wav": "audio.wav",
+    "audio/flac": "audio.flac",
+}
+
 
 def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
 
 
+def _is_groq(url: str) -> bool:
+    return urllib.parse.urlsplit(url).hostname == "api.groq.com"
+
+
 def asr_config() -> tuple[str, str, str] | None:
     url = _env("VOICE_ASR_URL")
     key = _env("VOICE_ASR_KEY")
-    if not (url and key):
+    model = _env("VOICE_ASR_MODEL")
+    if not url:
+        if key:
+            return None
+        key = _env("GROQ_API_KEY")
+        if not key:
+            return None
+        return GROQ_ASR_URL, key, model or GROQ_ASR_MODEL
+    if not key and _is_groq(url):
+        key = _env("GROQ_API_KEY")
+    if not key:
         return None
-    return url, key, _env("VOICE_ASR_MODEL") or "whisper-1"
+    return url, key, model or (GROQ_ASR_MODEL if _is_groq(url) else "whisper-1")
+
+
+def audio_filename(mime: str) -> str:
+    base = (mime or "").split(";")[0].strip().lower()
+    return AUDIO_FILENAMES.get(base, "audio.webm")
 
 
 def tts_config() -> tuple[str, str, str, str] | None:
@@ -102,7 +143,10 @@ def transcribe(audio: bytes, mime: str = "audio/webm", language: str | None = No
     fields = {"model": model, "response_format": "json"}
     if language:
         fields["language"] = language
-    body, content_type = _multipart(fields, [("file", "audio.webm", mime or "audio/webm", audio)])
+    content_mime = (mime or "audio/webm").split(";")[0].strip().lower() or "audio/webm"
+    body, content_type = _multipart(
+        fields, [("file", audio_filename(content_mime), content_mime, audio)]
+    )
     request = urllib.request.Request(
         url=url,
         data=body,
@@ -110,6 +154,7 @@ def transcribe(audio: bytes, mime: str = "audio/webm", language: str | None = No
             "Authorization": f"Bearer {key}",
             "Accept": "application/json",
             "Content-Type": content_type,
+            "User-Agent": USER_AGENT,
         },
         method="POST",
     )
@@ -144,6 +189,7 @@ def speak(text: str) -> dict | None:
             "Authorization": f"Bearer {key}",
             "Accept": "audio/mpeg",
             "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
         },
         method="POST",
     )
