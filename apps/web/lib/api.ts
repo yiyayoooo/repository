@@ -76,6 +76,24 @@ export type ExamResult = {
   detail: ExamDetail[];
 };
 
+export type ReviewItem = {
+  id: number;
+  lesson_id: string;
+  lesson_title: string | null;
+  activity_index: number;
+  activity_type: "choice" | "fill" | "order" | "retell";
+  prompt: string;
+  user_answer: string;
+  correct_answer: string;
+  interval_days: number;
+  ease: number;
+  due_at: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ReviewRating = "again" | "hard" | "good" | "easy";
+
 const TOKEN_KEY = "yiyayo_token";
 
 export function getToken(): string | null {
@@ -223,6 +241,12 @@ export const api = {
   submitExam: (id: string, answers: unknown[]) =>
     request<ExamResult>(`/api/exams/${id}/submit`, { method: "POST", body: JSON.stringify({ answers }) }),
   getExam: (id: string) => request<Exam | (ExamResult & { detail: ExamDetail[] })>(`/api/exams/${id}`),
+  reviewQueue: () => request<{ items: ReviewItem[]; count: number }>("/api/review/queue"),
+  rateReview: (id: number, rating: ReviewRating) =>
+    request<{ item: ReviewItem }>(`/api/review/${id}`, {
+      method: "POST",
+      body: JSON.stringify({ rating }),
+    }),
   adminStats: () =>
     request<{
       users: number;

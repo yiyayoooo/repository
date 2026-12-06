@@ -78,6 +78,9 @@ export default function LearnPage() {
           <Link href="/exam" className="mt-3 inline-block text-sm underline underline-offset-4">
             去模考 →
           </Link>
+          <Link href="/review" className="mt-3 ml-4 inline-block text-sm underline underline-offset-4">
+            去复习 →
+          </Link>
         </div>
 
         <div className="card p-5">

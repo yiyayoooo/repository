@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from . import tutor_engine
-from . import mailer, ratelimit, voice
+from . import mailer, ratelimit, review, voice
 from .database import insert_returning_id
 from .db import (
     award_bonuses,
@@ -100,6 +100,10 @@ class AnswerIn(BaseModel):
 
 class CompleteIn(BaseModel):
     score: int
+
+
+class ReviewIn(BaseModel):
+    rating: str
 
 
 class TutorStartIn(BaseModel):
@@ -454,6 +458,16 @@ def answer(lesson_id: str, body: AnswerIn, user=Depends(get_user)) -> dict:
         if body.activity_index < 0 or body.activity_index >= len(activities):
             raise HTTPException(status_code=400, detail="invalid activity index")
         result = grade(activities[body.activity_index], body.answer)
+        if not result["correct"]:
+            review.enqueue(
+                conn,
+                user["id"],
+                lesson_id,
+                body.activity_index,
+                activities[body.activity_index],
+                body.answer,
+                result["expected"],
+            )
         record_activity(conn, user["id"], answers=1)
         activity = award_bonuses(conn, user["id"])
     result["activity_index"] = body.activity_index
@@ -485,6 +499,24 @@ def complete(lesson_id: str, body: CompleteIn, user=Depends(get_user)) -> dict:
         "user": public_user(updated),
         "today": {"tasks": daily_tasks(activity), "xp": activity["xp"]},
     }
+
+
+@app.get("/api/review/queue")
+def review_queue(user=Depends(get_user)) -> dict:
+    with get_db() as conn:
+        items = review.queue(conn, user["id"], limit=20)
+    return {"items": items, "count": len(items)}
+
+
+@app.post("/api/review/{item_id}")
+def review_rate(item_id: int, body: ReviewIn, user=Depends(get_user)) -> dict:
+    if body.rating not in review.RATINGS:
+        raise HTTPException(status_code=400, detail="invalid rating")
+    with get_db() as conn:
+        item = review.rate(conn, user["id"], item_id, body.rating)
+    if not item:
+        raise HTTPException(status_code=404, detail="review item not found")
+    return {"item": item}
 
 
 @app.post("/api/tutor/sessions")

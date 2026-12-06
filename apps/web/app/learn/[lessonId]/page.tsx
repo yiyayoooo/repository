@@ -254,6 +254,9 @@ export default function LessonPage() {
               <div className="mt-2 text-sm text-[var(--muted)]">参考：{feedback.expected}</div>
             )}
             {feedback.explain && <div className="mt-2 text-sm">{feedback.explain}</div>}
+            {!feedback.correct && (
+              <div className="mt-2 text-xs text-[var(--muted)]">已加入错题本，明天可到复习页重做。</div>
+            )}
           </div>
         )}
 

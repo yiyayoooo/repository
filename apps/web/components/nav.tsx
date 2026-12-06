@@ -7,6 +7,7 @@ import { ensureUser, User } from "@/lib/api";
 
 const links = [
   { href: "/learn", label: "学习", compact: true },
+  { href: "/review", label: "复习", compact: true },
   { href: "/exam", label: "模考", compact: true },
   { href: "/tutor", label: "陪练", compact: true },
   { href: "/voice", label: "语音", compact: true },

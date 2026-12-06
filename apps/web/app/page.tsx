@@ -28,6 +28,9 @@ export default function Home() {
             <Link href="/learn" className="btn btn-ghost">
               直接试听一节课
             </Link>
+            <Link href="/review" className="btn btn-ghost">
+              复习错题
+            </Link>
           </div>
           <div className="mt-8 flex flex-wrap gap-4 text-sm text-[var(--muted)]">
             <span>✓ 无广告</span>
