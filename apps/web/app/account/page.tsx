@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
-import { ensureUser } from "@/lib/api";
+import { api, BillingSubscription, ensureUser } from "@/lib/api";
 import { AuthSession, AuthUser, authApi } from "@/lib/auth-api";
 
 const planLabel: Record<string, string> = { free: "免费", plus: "进阶", pro: "专业" };
@@ -253,6 +253,8 @@ function AccountPanel({ user }: { user: AuthUser }) {
         )}
       </div>
 
+      <BillingPanel plan={user.plan} />
+
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="card p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -348,6 +350,134 @@ function AccountPanel({ user }: { user: AuthUser }) {
           )}
         </form>
       </div>
+    </div>
+  );
+}
+
+function BillingPanel({ plan }: { plan: AuthUser["plan"] }) {
+  const [subscription, setSubscription] = useState<BillingSubscription | null>(null);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState<"cancel" | "resume" | null>(null);
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function load() {
+    setError("");
+    try {
+      setSubscription(await api.billingSubscription());
+    } catch {
+      setError("订阅信息加载失败。");
+    }
+  }
+
+  async function cancel() {
+    setBusy("cancel");
+    setError("");
+    setMessage("");
+    try {
+      setSubscription(await api.cancelBilling());
+      setMessage("已取消续订，当前周期结束前仍可使用付费权益。");
+    } catch {
+      setError("取消续订失败，请稍后重试。");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function resume() {
+    setBusy("resume");
+    setError("");
+    setMessage("");
+    try {
+      setSubscription(await api.resumeBilling());
+      setMessage("已恢复续订。");
+    } catch {
+      setError("恢复续订失败，请稍后重试。");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (error && !subscription) {
+    return (
+      <div className="card p-6">
+        <div className="flex items-center justify-between gap-3">
+          <div className="font-display text-lg font-bold">订阅</div>
+          <button onClick={load} className="text-sm underline">
+            重试
+          </button>
+        </div>
+        <p className="mt-2 text-sm text-[var(--muted)]">{error}</p>
+      </div>
+    );
+  }
+
+  if (!subscription) {
+    return <div className="card p-6 text-sm text-[var(--muted)]">订阅信息加载中…</div>;
+  }
+
+  const displayPlan = plan === "free" ? "free" : subscription.plan;
+  const active = plan !== "free" && subscription.active;
+  const cancelled = plan !== "free" && subscription.status === "cancelled";
+
+  return (
+    <div className="card p-6" data-testid="billing-panel">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className="font-display text-lg font-bold">订阅</div>
+          <p className="mt-1 text-sm text-[var(--muted)]">管理当前计划与自动续订。</p>
+        </div>
+        <span className="chip">{planLabel[displayPlan] ?? displayPlan}</span>
+      </div>
+
+      <div className="mt-4 grid gap-2 rounded-xl bg-[var(--paper-2)] px-4 py-3 text-sm sm:grid-cols-3">
+        <div>
+          <div className="text-xs text-[var(--muted)]">状态</div>
+          <div>{cancelled ? "已取消续订" : active ? "生效中" : displayPlan === "free" ? "免费" : subscription.status === "expired" ? "已到期" : "未开通"}</div>
+        </div>
+        <div>
+          <div className="text-xs text-[var(--muted)]">到期时间</div>
+          <div>{subscription.expires_at ? formatTime(subscription.expires_at) : "—"}</div>
+        </div>
+        <div>
+          <div className="text-xs text-[var(--muted)]">剩余</div>
+          <div>{active ? `${subscription.days_left} 天` : "—"}</div>
+        </div>
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-3">
+        {displayPlan === "free" ? (
+          <Link href="/pricing" className="btn btn-primary">
+            查看升级方案
+          </Link>
+        ) : cancelled && active ? (
+          <button onClick={resume} disabled={busy !== null} className="btn btn-primary disabled:opacity-50">
+            {busy === "resume" ? "处理中…" : "恢复续订"}
+          </button>
+        ) : active ? (
+          <button onClick={cancel} disabled={busy !== null} className="btn btn-ghost disabled:opacity-50">
+            {busy === "cancel" ? "处理中…" : "取消续订"}
+          </button>
+        ) : (
+          <Link href="/pricing" className="btn btn-primary">
+            重新订阅
+          </Link>
+        )}
+      </div>
+
+      {message && (
+        <div className="mt-3 rounded-xl bg-[var(--paper-2)] px-4 py-3 text-sm" style={{ color: "var(--green)" }}>
+          {message}
+        </div>
+      )}
+      {error && (
+        <div className="mt-3 rounded-xl bg-[var(--paper-2)] px-4 py-3 text-sm" style={{ color: "var(--accent)" }}>
+          {error}
+        </div>
+      )}
     </div>
   );
 }

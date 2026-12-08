@@ -218,6 +218,39 @@ week minus last week for `lessons`, `answers`, `tutor_turns`, `xp`, and
 Canvas 2D API; the download button uses `canvas.toBlob()` and a local blob URL,
 so no external image service is involved.
 
+## Billing and subscriptions (v1.6)
+
+Billing is behind a provider interface. `BILLING_PROVIDER=mock` is the only
+implemented provider; it creates a local checkout and never charges a card.
+Other provider names return 501 until an adapter is added. The webhook shared
+secret comes from `BILLING_WEBHOOK_SECRET`.
+
+`POST /api/subscribe` no longer changes a paid plan directly:
+
+```json
+{"mode": "checkout", "plan": "plus", "checkout_id": "cs_...", "checkout_url": "/billing/checkout/cs_...", "provider": "mock", "expires_at": "..."}
+```
+
+`free` is an immediate switch and returns `mode: "immediate"`. A paid checkout
+is confirmed with `POST /api/billing/checkout/{checkout_id}/confirm`, which
+creates a 30-day `subscriptions` row and updates `users.plan`. Confirming the
+same checkout twice is idempotent. `GET /api/billing/checkout/{checkout_id}`
+returns its plan, provider, status, and expiry.
+
+`GET /api/billing/subscription` returns the latest subscription with
+`plan`, `status`, `started_at`, `expires_at`, `cancel_at_period_end`,
+`provider`, `active`, and `days_left`. `POST /api/billing/cancel` marks the
+latest subscription `cancelled` and keeps benefits through `expires_at`;
+`POST /api/billing/resume` clears the cancellation before expiry. Expired
+subscriptions are downgraded to `free` on the next authenticated request.
+
+`POST /api/billing/webhook` accepts the raw JSON body, an
+`X-Billing-Signature` header containing `sha256=<hex>` (HMAC-SHA256 with the
+shared secret), and an optional `X-Billing-Event-Id`. Event IDs are stored in
+`billing_events`, so retries return `{"ok": true, "duplicate": true}` without
+reapplying the change. Supported events are `checkout.completed`,
+`subscription.cancelled`, `subscription.resumed`, and `subscription.updated`.
+
 ## Free quota (v1.6)
 
 Free-plan limits are enforced by the API, not only the UI: one completed lesson

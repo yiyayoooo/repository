@@ -84,7 +84,27 @@ def _schema(dialect: str) -> list[str]:
           plan TEXT NOT NULL,
           status TEXT NOT NULL,
           started_at TEXT NOT NULL,
-          expires_at TEXT NOT NULL
+          expires_at TEXT NOT NULL,
+          provider TEXT NOT NULL DEFAULT 'mock',
+          provider_subscription_id TEXT,
+          cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+          cancelled_at TEXT,
+          created_at TEXT
+        )""",
+        """CREATE TABLE IF NOT EXISTS billing_checkouts (
+          id TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          plan TEXT NOT NULL,
+          provider TEXT NOT NULL,
+          status TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          confirmed_at TEXT
+        )""",
+        """CREATE TABLE IF NOT EXISTS billing_events (
+          id TEXT PRIMARY KEY,
+          event_type TEXT NOT NULL,
+          processed_at TEXT NOT NULL
         )""",
         """CREATE TABLE IF NOT EXISTS daily_activity (
           user_id INTEGER NOT NULL,
@@ -156,6 +176,11 @@ MIGRATIONS = [
     ("tokens", "expires_at", "TEXT"),
     ("lessons", "status", "TEXT NOT NULL DEFAULT 'published'"),
     ("lessons", "updated_at", "TEXT"),
+    ("subscriptions", "provider", "TEXT NOT NULL DEFAULT 'mock'"),
+    ("subscriptions", "provider_subscription_id", "TEXT"),
+    ("subscriptions", "cancel_at_period_end", "INTEGER NOT NULL DEFAULT 0"),
+    ("subscriptions", "cancelled_at", "TEXT"),
+    ("subscriptions", "created_at", "TEXT"),
     ("daily_activity", "ai_seconds", "INTEGER NOT NULL DEFAULT 0"),
     ("daily_activity", "bonus_lessons", "INTEGER NOT NULL DEFAULT 0"),
     ("daily_activity", "bonus_answers", "INTEGER NOT NULL DEFAULT 0"),
@@ -166,6 +191,8 @@ INDEXES = [
     "CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS lessons_track_status ON lessons(track, status, sort)",
     "CREATE INDEX IF NOT EXISTS attempts_user ON attempts(user_id)",
+    "CREATE INDEX IF NOT EXISTS subscriptions_user ON subscriptions(user_id, started_at)",
+    "CREATE INDEX IF NOT EXISTS billing_checkouts_user ON billing_checkouts(user_id, created_at)",
     "CREATE INDEX IF NOT EXISTS daily_activity_day ON daily_activity(day)",
     "CREATE INDEX IF NOT EXISTS review_items_due ON review_items(user_id, due_at)",
     "CREATE INDEX IF NOT EXISTS voice_sessions_user ON voice_sessions(user_id, started_at)",

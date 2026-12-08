@@ -117,6 +117,38 @@ export type Quota = {
   upgrade_url: string;
 };
 
+export type BillingSubscription = {
+  plan: "free" | "plus" | "pro";
+  status: "none" | "active" | "cancelled" | "expired" | string;
+  started_at: string | null;
+  expires_at: string | null;
+  cancel_at_period_end: boolean;
+  provider: string | null;
+  active: boolean;
+  days_left: number;
+};
+
+export type CheckoutInfo = {
+  id: string;
+  plan: "plus" | "pro";
+  provider: string;
+  status: "pending" | "paid" | "expired" | string;
+  created_at: string;
+  expires_at: string;
+  confirmed_at: string | null;
+  checkout_url: string;
+};
+
+export type SubscribeResult = {
+  mode: "checkout" | "immediate";
+  plan: "free" | "plus" | "pro";
+  checkout_id: string | null;
+  checkout_url: string | null;
+  provider: string | null;
+  expires_at?: string;
+  user: User;
+};
+
 export type LeaderboardEntry = { id: number; name: string; xp: number };
 
 export type ExamQuestion = {
@@ -348,7 +380,16 @@ export const api = {
       plans: { id: string; name: string; price_cn: string; price_global: string; ai_minutes: number; features: string[] }[];
     }>("/api/plans"),
   subscribe: (plan: string) =>
-    request<{ user: User; plan: string }>("/api/subscribe", { method: "POST", body: JSON.stringify({ plan }) }),
+    request<SubscribeResult>("/api/subscribe", { method: "POST", body: JSON.stringify({ plan }) }),
+  billingSubscription: () => request<BillingSubscription>("/api/billing/subscription"),
+  billingCheckout: (id: string) => request<CheckoutInfo>(`/api/billing/checkout/${id}`),
+  confirmBillingCheckout: (id: string) =>
+    request<{ user: User; subscription: BillingSubscription; checkout: CheckoutInfo; duplicate: boolean }>(
+      `/api/billing/checkout/${id}/confirm`,
+      { method: "POST" }
+    ),
+  cancelBilling: () => request<BillingSubscription>("/api/billing/cancel", { method: "POST" }),
+  resumeBilling: () => request<BillingSubscription>("/api/billing/resume", { method: "POST" }),
   createExam: (track: string, count = 8) =>
     request<Exam>("/api/exams", { method: "POST", body: JSON.stringify({ track, count }) }),
   submitExam: (id: string, answers: unknown[]) =>

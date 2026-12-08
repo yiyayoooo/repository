@@ -41,6 +41,17 @@ def tutor(client, token, duration_ms):
     )
 
 
+def subscribe(client, token, plan="plus"):
+    checkout = client.post("/api/subscribe", json={"plan": plan}, headers=auth(token))
+    assert checkout.status_code == 200, checkout.text
+    body = checkout.json()
+    if body["mode"] == "immediate":
+        return body
+    confirmed = client.post(f"/api/billing/checkout/{body['checkout_id']}/confirm", headers=auth(token))
+    assert confirmed.status_code == 200, confirmed.text
+    return confirmed.json()
+
+
 def test_first_lesson_allowed_second_blocked(client):
     token, _ = register(client)
     assert complete(client, token, "kaoyan-1").status_code == 200
@@ -80,8 +91,7 @@ def test_ai_seconds_boundary_and_usage(client):
 
 def test_paid_plan_is_unlimited(client):
     token, _ = register(client)
-    subscribed = client.post("/api/subscribe", json={"plan": "plus"}, headers=auth(token))
-    assert subscribed.status_code == 200
+    subscribe(client, token, "plus")
 
     assert complete(client, token, "kaoyan-1").status_code == 200
     assert complete(client, token, "kaoyan-2").status_code == 200
