@@ -335,3 +335,54 @@ are `0`. The agent does not log audio, transcripts, or tokens. If no auth
 message arrives within `AUTH_TIMEOUT_SECONDS`, the job shuts down with a clear
 log; tutor failures produce an English fallback line and do not crash the
 worker.
+
+## Admin funnel and retention (v1.6)
+
+`GET /api/admin/funnel?days=30` (admin only) returns the acquisition funnel for
+registered users created in the window. `days` is clamped to 1..365.
+
+```json
+{
+  "days": 30,
+  "start": "2026-11-09",
+  "end": "2026-12-08",
+  "steps": [
+    {"key": "registered", "name": "registered", "label": "注册", "count": 120, "rate": 1.0, "overall": 1.0, "conversion": 1.0},
+    {"key": "placement", "name": "placement", "label": "完成定级", "count": 84, "rate": 0.7, "overall": 0.7, "conversion": 0.7},
+    {"key": "first_lesson", "name": "first_lesson", "label": "完成首课", "count": 66, "rate": 0.55, "overall": 0.55, "conversion": 0.7857},
+    {"key": "first_tutor", "name": "first_tutor", "label": "首次陪练/语音", "count": 31, "rate": 0.2583, "overall": 0.2583, "conversion": 0.4697},
+    {"key": "paid", "name": "paid", "label": "付费", "count": 9, "rate": 0.075, "overall": 0.075, "conversion": 0.2903}
+  ],
+  "counts": {"registered": 120, "placement": 84, "first_lesson": 66, "first_tutor": 31, "paid": 9}
+}
+```
+
+`rate`/`overall` divide by registered users; `conversion` divides by the
+previous step. The same counts are also returned at the top level. A user is
+counted as placed when `users.placement_completed_at` is set or their CEFR is
+not the default `B1`; first tutor includes tutor turns in `daily_activity` and
+voice sessions; paid uses `users.plan` (`plus`/`pro`).
+
+`GET /api/admin/retention?days=56` (admin only) returns registration-day
+cohorts for the last 8 weeks by default. D1/D7 retention requires an activity
+row with a non-zero counter (`lessons`, `answers`, `tutor_turns`, `xp`, or
+`ai_seconds`) on the next day / day 7.
+
+```json
+{
+  "days": 56,
+  "start": "2026-10-14",
+  "end": "2026-12-08",
+  "cohorts": [
+    {"date": "2026-12-01", "cohort": "2026-12-01", "size": 12, "users": 12, "d1": 6, "d1_users": 6, "d1_rate": 0.5, "d7": 2, "d7_users": 2, "d7_rate": 0.1667}
+  ],
+  "summary": {"cohorts": 1, "users": 12, "d1": 6, "d1_rate": 0.5, "d7": 2, "d7_rate": 0.1667}
+}
+```
+
+Empty windows return `steps` with zero counts, `cohorts: []`, and zeroed
+`summary`. Rates are fractions in `0..1`.
+
+`POST /api/placement {cefr, goal?}` records a completed placement test for the
+current user and updates `users.cefr`, `users.goal`, and
+`users.placement_completed_at`.

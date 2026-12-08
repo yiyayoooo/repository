@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from . import tutor_engine
-from . import billing, mailer, observability, quota, ratelimit, realtime, reports, review, voice, voice_sessions
+from . import analytics, billing, mailer, observability, quota, ratelimit, realtime, reports, review, voice, voice_sessions
 from . import plan as daily_plan
 from .database import insert_returning_id
 from .db import (
@@ -104,6 +104,11 @@ class UpgradeIn(BaseModel):
     email: str
     password: str
     name: str = ""
+
+
+class PlacementIn(BaseModel):
+    cefr: str
+    goal: str | None = None
 
 
 class AnswerIn(BaseModel):
@@ -387,6 +392,23 @@ def upgrade(body: UpgradeIn, user=Depends(get_user)) -> dict:
         conn.execute(
             "UPDATE users SET email = ?, password_hash = ?, is_guest = 0, name = ? WHERE id = ?",
             (email, hash_password(body.password), name, user["id"]),
+        )
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+    return {"user": public_user(row)}
+
+
+@app.post("/api/placement")
+def save_placement(body: PlacementIn, user=Depends(get_user)) -> dict:
+    cefr = body.cefr.strip().upper()
+    if cefr not in {"A1", "A2", "B1", "B2", "C1", "C2"}:
+        raise HTTPException(status_code=400, detail="unknown cefr level")
+    goal = (body.goal or user["goal"]).strip()
+    if goal not in TRACK_IDS:
+        raise HTTPException(status_code=400, detail="unknown track")
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE users SET cefr = ?, goal = ?, placement_completed_at = ? WHERE id = ?",
+            (cefr, goal, now_iso(), user["id"]),
         )
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
     return {"user": public_user(row)}
@@ -1292,6 +1314,18 @@ def require_admin(user=Depends(get_user)) -> dict:
 @app.get("/api/admin/metrics")
 def admin_metrics(admin=Depends(require_admin)) -> dict:
     return observability.metrics_snapshot()
+
+
+@app.get("/api/admin/funnel")
+def admin_funnel(days: int = 30, admin=Depends(require_admin)) -> dict:
+    with get_db() as conn:
+        return analytics.funnel(conn, days)
+
+
+@app.get("/api/admin/retention")
+def admin_retention(days: int = 56, admin=Depends(require_admin)) -> dict:
+    with get_db() as conn:
+        return analytics.retention(conn, days)
 
 
 def validate_lesson(body: LessonIn) -> None:
