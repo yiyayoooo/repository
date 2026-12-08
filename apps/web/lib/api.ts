@@ -149,6 +149,58 @@ export type SubscribeResult = {
   user: User;
 };
 
+export type FunnelStep = {
+  key: string;
+  name: string;
+  label: string;
+  count: number;
+  rate: number;
+  overall: number;
+  conversion: number;
+};
+
+export type AdminFunnel = {
+  days: number;
+  start: string;
+  end: string;
+  window: { start: string; end: string };
+  steps: FunnelStep[];
+  counts: Record<string, number>;
+  registered: number;
+  placement: number;
+  first_lesson: number;
+  first_tutor: number;
+  paid: number;
+};
+
+export type RetentionCohort = {
+  date: string;
+  cohort: string;
+  size: number;
+  users: number;
+  d1: number;
+  d1_users: number;
+  d1_rate: number;
+  d7: number;
+  d7_users: number;
+  d7_rate: number;
+};
+
+export type AdminRetention = {
+  days: number;
+  start: string;
+  end: string;
+  cohorts: RetentionCohort[];
+  summary: {
+    cohorts: number;
+    users: number;
+    d1: number;
+    d1_rate: number;
+    d7: number;
+    d7_rate: number;
+  };
+};
+
 export type LeaderboardEntry = { id: number; name: string; xp: number };
 
 export type ExamQuestion = {
@@ -414,4 +466,8 @@ export const api = {
       lessons_by_track: Record<string, number>;
       recent: { name: string; lesson_id: string; score: number; completed_at: string }[];
     }>("/api/admin/stats"),
+  savePlacement: (cefr: string, goal?: string) =>
+    request<{ user: User }>("/api/placement", { method: "POST", body: JSON.stringify({ cefr, goal }) }),
+  adminFunnel: (days = 30) => request<AdminFunnel>(`/api/admin/funnel?days=${days}`),
+  adminRetention: (days = 56) => request<AdminRetention>(`/api/admin/retention?days=${days}`),
 };

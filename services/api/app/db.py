@@ -33,6 +33,7 @@ def _schema(dialect: str) -> list[str]:
           freeze_cards INTEGER NOT NULL DEFAULT 1,
           freeze_week TEXT,
           password_changed_at TEXT,
+          placement_completed_at TEXT,
           created_at TEXT NOT NULL
         )""",
         """CREATE TABLE IF NOT EXISTS tokens (
@@ -173,6 +174,7 @@ MIGRATIONS = [
     ("users", "role", "TEXT NOT NULL DEFAULT 'learner'"),
     ("users", "email_verified", "INTEGER NOT NULL DEFAULT 0"),
     ("users", "password_changed_at", "TEXT"),
+    ("users", "placement_completed_at", "TEXT"),
     ("tokens", "expires_at", "TEXT"),
     ("lessons", "status", "TEXT NOT NULL DEFAULT 'published'"),
     ("lessons", "updated_at", "TEXT"),
@@ -189,6 +191,7 @@ MIGRATIONS = [
 
 INDEXES = [
     "CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS users_created ON users(created_at)",
     "CREATE INDEX IF NOT EXISTS lessons_track_status ON lessons(track, status, sort)",
     "CREATE INDEX IF NOT EXISTS attempts_user ON attempts(user_id)",
     "CREATE INDEX IF NOT EXISTS subscriptions_user ON subscriptions(user_id, started_at)",

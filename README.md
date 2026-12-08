@@ -92,7 +92,7 @@ Compose 内置 Postgres 17、API 健康检查、管理员种子账号。
 | 模考 | 按轨道组 8 题、15 分钟、交卷判分、逐题解析 |
 | AI 陪练 | 3 个角色；配置 LLM 时走 OpenAI 兼容接口，失败自动降级脚本 |
 | 订阅 | Free / Plus / Pro，演示环境不扣费 |
-| 后台 | 运营看板 + 课程内容管理（`/admin`、`/admin/content`） |
+| 后台 | 运营看板（漏斗 / 留存）+ 课程内容管理（`/admin`、`/admin/content`） |
 | 语音 POC | `/voice`：录音上传或 LiveKit 实时对话；Groq ASR（`whisper-large-v3-turbo`）→ 陪练 → TTS，分段延迟；未配置时用浏览器语音 |
 | 学习周报 | `/report`：最近 7 天与上一个 7 天对比（课程 / 答题 / XP / 学习天数 / 连续天数 / 薄弱轨道），Canvas 生成 PNG 分享卡 |
 | 免费额度 | Free 每日 1 节课 + 180 秒 AI；`/learn`、`/tutor`、`/voice`、`/pricing` 显示剩余额度，超限返回 402 与升级链接 |
@@ -142,6 +142,9 @@ POST /api/exams/{id}/submit         {answers}
 GET  /api/plans
 POST /api/subscribe                 {plan}
 GET  /api/admin/stats
+GET  /api/admin/funnel?days=30        注册→定级→首课→陪练→付费
+GET  /api/admin/retention?days=56     注册日 D1/D7 留存 cohort
+POST /api/placement                 {cefr, goal?} 记录定级结果
 GET/POST/PUT/DELETE /api/admin/lessons[/{id}]
 POST /api/admin/lessons/{id}/publish {published}
 ```

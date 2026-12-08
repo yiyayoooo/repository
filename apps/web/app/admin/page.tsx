@@ -15,19 +15,26 @@ const trackName: Record<string, string> = {
 
 export default function AdminPage() {
   const [stats, setStats] = useState<Stats | null>(null);
+  const [funnel, setFunnel] = useState<Awaited<ReturnType<typeof api.adminFunnel>> | null>(null);
+  const [retention, setRetention] = useState<Awaited<ReturnType<typeof api.adminRetention>> | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api
-      .adminStats()
-      .then(setStats)
+    Promise.all([api.adminStats(), api.adminFunnel(30), api.adminRetention(56)])
+      .then(([nextStats, nextFunnel, nextRetention]) => {
+        setStats(nextStats);
+        setFunnel(nextFunnel);
+        setRetention(nextRetention);
+      })
       .catch((e) => setError(String(e)));
   }, []);
 
   if (error) return <div className="pt-20 text-center text-[var(--muted)]">后台数据加载失败：{error}</div>;
-  if (!stats) return <div className="pt-20 text-center text-[var(--muted)]">加载中…</div>;
+  if (!stats || !funnel || !retention) return <div className="pt-20 text-center text-[var(--muted)]">加载中…</div>;
 
   const maxLessons = Math.max(1, ...Object.values(stats.lessons_by_track));
+  const registered = Math.max(1, funnel.counts.registered);
+  const recentCohorts = retention.cohorts.slice(-14).reverse();
 
   return (
     <div className="space-y-8 pt-4">
@@ -58,6 +65,71 @@ export default function AdminPage() {
             <div className="font-display mt-1 text-3xl font-bold">{value}</div>
           </div>
         ))}
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="card p-5">
+          <div className="flex items-baseline justify-between">
+            <div className="text-sm font-semibold">转化漏斗</div>
+            <div className="text-xs text-[var(--muted)]">最近 {funnel.days} 天注册用户</div>
+          </div>
+          <div className="mt-4 space-y-4">
+            {funnel.steps.map((step) => (
+              <div key={step.key}>
+                <div className="flex justify-between text-sm">
+                  <span>{step.label}</span>
+                  <span className="text-[var(--muted)]">
+                    {step.count} · {(step.rate * 100).toFixed(1)}%
+                  </span>
+                </div>
+                <div className="mt-1 h-2 overflow-hidden rounded-full bg-[var(--paper-2)]">
+                  <div
+                    className="h-full rounded-full bg-[var(--accent)]"
+                    style={{ width: `${Math.min(100, (step.count / registered) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+            {funnel.steps.length === 0 && <div className="text-sm text-[var(--muted)]">暂无数据</div>}
+          </div>
+        </div>
+
+        <div className="card p-5">
+          <div className="flex items-baseline justify-between">
+            <div className="text-sm font-semibold">注册留存</div>
+            <div className="text-xs text-[var(--muted)]">最近 8 周 · D1 {(retention.summary.d1_rate * 100).toFixed(1)}% · D7 {(retention.summary.d7_rate * 100).toFixed(1)}%</div>
+          </div>
+          {recentCohorts.length === 0 ? (
+            <div className="mt-4 text-sm text-[var(--muted)]">暂无足够注册数据</div>
+          ) : (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs text-[var(--muted)]">
+                  <tr>
+                    <th className="py-2 pr-3 font-medium">注册日</th>
+                    <th className="py-2 pr-3 font-medium">人数</th>
+                    <th className="py-2 pr-3 font-medium">D1</th>
+                    <th className="py-2 font-medium">D7</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentCohorts.map((cohort) => (
+                    <tr key={cohort.date} className="border-t border-[var(--line)]">
+                      <td className="py-2 pr-3">{cohort.date}</td>
+                      <td className="py-2 pr-3">{cohort.size}</td>
+                      <td className="py-2 pr-3">
+                        {cohort.d1} · {(cohort.d1_rate * 100).toFixed(0)}%
+                      </td>
+                      <td className="py-2">
+                        {cohort.d7} · {(cohort.d7_rate * 100).toFixed(0)}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">

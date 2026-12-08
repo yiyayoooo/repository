@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { api } from "@/lib/api";
 
 const questions = [
   { q: "I ___ to Beijing last year.", options: ["go", "went", "gone", "going"], answer: 1 },
@@ -12,10 +13,10 @@ const questions = [
 ];
 
 const levels = [
-  { min: 0, cefr: "A2", label: "基础可用", track: "旅游英语", href: "/learn?track=travel" },
-  { min: 2, cefr: "B1", label: "能完成日常对话", track: "职场英语", href: "/learn?track=workplace" },
-  { min: 4, cefr: "B2", label: "能讨论抽象话题", track: "考研英语二", href: "/learn?track=kaoyan" },
-  { min: 5, cefr: "C1", label: "接近流利", track: "考研英语二 · 冲刺", href: "/learn?track=kaoyan" },
+  { min: 0, cefr: "A2", label: "基础可用", track: "旅游英语", trackId: "travel", href: "/learn?track=travel" },
+  { min: 2, cefr: "B1", label: "能完成日常对话", track: "职场英语", trackId: "workplace", href: "/learn?track=workplace" },
+  { min: 4, cefr: "B2", label: "能讨论抽象话题", track: "考研英语二", trackId: "kaoyan", href: "/learn?track=kaoyan" },
+  { min: 5, cefr: "C1", label: "接近流利", track: "考研英语二 · 冲刺", trackId: "kaoyan", href: "/learn?track=kaoyan" },
 ];
 
 export default function Placement() {
@@ -30,8 +31,10 @@ export default function Placement() {
     if (picked === null) return;
     const total = score + (picked === question.answer ? 1 : 0);
     if (index + 1 >= questions.length) {
+      const level = [...levels].reverse().find((l) => total >= l.min) || levels[0];
       setScore(total);
       setDone(true);
+      api.savePlacement(level.cefr, level.trackId).catch(() => undefined);
       return;
     }
     setScore(total);
