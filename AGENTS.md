@@ -38,6 +38,7 @@ python -m pytest services/voice-agent/tests -q   # LiveKit Agent 纯单元测试
 - `services/api/app/voice_sessions.py`：语音会话持久化与延迟聚合；字段裁剪/上限与 p95 计算在服务端。
 - `services/api/app/reports.py`：最近 7 天 / 上一个 7 天周报，UTC 日切；按轨道平均分找薄弱项，无数据返回零值与空状态文案。
 - `services/api/app/quota.py`：Free 每日 1 节课 + 180 秒 AI 的服务端额度；原子扣减、402 payload 与 `/api/quota` 状态。
+- `services/api/app/billing.py`：Provider 接口 + mock 结账；`billing_checkouts`/`billing_events`/`subscriptions` 的确认、取消、恢复、到期降级与 webhook 幂等。
 - `services/voice-local/server.py`：本地语音服务，faster-whisper + edge-tts，暴露 OpenAI 兼容接口。
 - `services/voice-agent/agent.py`：LiveKit Agents 实时语音 worker；Silero VAD → Groq Whisper → `/api/tutor/turn` → TTS；通过 data channel 接收 `api_token`，发布 `transcript`/`latency`。
 - `services/api/app/mailer.py`：演示返回 token；生产替换 SMTP。
@@ -48,7 +49,9 @@ python -m pytest services/voice-agent/tests -q   # LiveKit Agent 纯单元测试
 - `apps/web/app/voice/page.tsx`：语音页，录音上传 + LiveKit 实时对话；连接/重连/断开状态、静音、挂断、自动播放恢复、转写与分段延迟；`lib/voice-api.ts` 是 REST 客户端，`lib/livekit.ts` 封装房间/音频/data channel。
 - `apps/web/app/report/page.tsx`：学习周报，展示本周/上周对比与薄弱轨道；分享卡用 Canvas 2D 绘制 1080×1350 PNG 并本地下载。
 - `apps/web/components/quota.tsx`：额度条与 402 升级提示；`/learn`、`/tutor`、`/voice`、`/pricing` 共用。
-- `apps/web/e2e/`：Playwright 关键链路（游客学习、账号、语音回退与实时未配置回退、周报空状态与分享卡下载、免费额度展示）；`playwright.config.ts` 同时启动 API 与 Web。
+- `apps/web/app/account/page.tsx`：账号与安全；`BillingPanel` 展示订阅、到期日、取消/恢复续订。
+- `apps/web/app/billing/checkout/[checkoutId]/page.tsx`：mock 结账确认页。
+- `apps/web/e2e/`：Playwright 关键链路（游客学习、账号、语音回退与实时未配置回退、周报空状态与分享卡下载、免费额度展示、mock 结账与取消续订）；`playwright.config.ts` 同时启动 API 与 Web。
 
 ## 约定
 
@@ -74,4 +77,5 @@ python -m pytest services/voice-agent/tests -q   # LiveKit Agent 纯单元测试
 - 语音会话：`POST /api/voice/sessions` 由前端在挂断/断开时写入，`GET /api/voice/sessions` 仅返回当前用户；`/api/admin/stats` 的 `voice` 字段含 avg/p95 分段延迟。
 - 周报：`/api/growth/weekly` 用滚动 7 天窗口（今天往前 7 天 / 再往前 7 天），`streak` 是窗口内最长连续活跃天数，`current_streak` 是用户全局连续天数；`weakest_track` 取窗口内 attempts 平均分最低的轨道。
 - 免费额度：`daily_activity.ai_seconds` 记录 AI 秒数；`complete` 扣 1 节课，`tutor/turn`、`voice/transcribe`、`voice/tts` 按 `duration_ms` 向上取整扣秒，超限返回 402 `{code:"quota"}`；`admin` / Plus / Pro 不限量，UTC 日切。
+- 订阅：`BILLING_PROVIDER=mock`（默认）创建 `/billing/checkout/{id}` 本地结账，确认后写 30 天 `subscriptions` 并更新 `users.plan`；`BILLING_WEBHOOK_SECRET` 用于 HMAC-SHA256 校验，事件 ID 存 `billing_events` 保证幂等；取消续订保留到期前权益，过期后下次鉴权自动降级 Free。
 - Docker Compose 已提供，但当前沙箱无 Docker 权限，未验证。

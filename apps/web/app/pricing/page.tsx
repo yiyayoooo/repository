@@ -41,12 +41,17 @@ export default function PricingPage() {
       const res = await api.subscribe(plan);
       setUser(res.user);
       notifyUserChanged();
+      if (res.mode === "checkout" && res.checkout_url) {
+        setNotice("正在跳转到结账页面…");
+        window.location.href = res.checkout_url;
+        return;
+      }
       try {
         setQuota(await api.quota());
       } catch {
         setQuota(null);
       }
-      setNotice(plan === "free" ? "已切换到 Free 计划。" : `已开通 ${plan.toUpperCase()}（演示环境，不会真实扣费）。`);
+      setNotice("已切换到 Free 计划。");
     } catch {
       setNotice("操作失败，请重试。");
     } finally {

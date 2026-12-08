@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from . import tutor_engine
-from . import mailer, observability, quota, ratelimit, realtime, reports, review, voice, voice_sessions
+from . import billing, mailer, observability, quota, ratelimit, realtime, reports, review, voice, voice_sessions
 from . import plan as daily_plan
 from .database import insert_returning_id
 from .db import (
@@ -47,6 +47,11 @@ app.add_middleware(
 @app.exception_handler(quota.QuotaExceeded)
 async def quota_exceeded_handler(_request: Request, exc: quota.QuotaExceeded):
     return JSONResponse(status_code=402, content=exc.payload())
+
+
+@app.exception_handler(billing.BillingError)
+async def billing_error_handler(_request: Request, exc: billing.BillingError):
+    return JSONResponse(status_code=exc.status_code, content=exc.payload())
 
 PLANS = [
     {
@@ -200,6 +205,8 @@ def get_user(request: Request, token: str = Depends(get_token)) -> dict:
             " FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token = ?",
             (token,),
         ).fetchone()
+        if row:
+            row = billing.reconcile_user(conn, dict(row))
     if not row or row["token_expires_at"] < now_iso():
         raise HTTPException(status_code=401, detail="invalid token")
     request.state.user_id = row["id"]
@@ -753,18 +760,64 @@ def plans() -> dict:
 
 @app.post("/api/subscribe")
 def subscribe(body: SubscribeIn, user=Depends(get_user)) -> dict:
-    if body.plan not in {"free", "plus", "pro"}:
-        raise HTTPException(status_code=400, detail="unknown plan")
-    now = datetime.now(timezone.utc)
     with get_db() as conn:
-        conn.execute("UPDATE users SET plan = ? WHERE id = ?", (body.plan, user["id"]))
-        if body.plan != "free":
-            conn.execute(
-                "INSERT INTO subscriptions (user_id, plan, status, started_at, expires_at) VALUES (?, ?, 'active', ?, ?)",
-                (user["id"], body.plan, now.isoformat(), (now + timedelta(days=30)).isoformat()),
-            )
+        result = billing.create_checkout(conn, user, body.plan)
         updated = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
-    return {"user": public_user(updated), "plan": body.plan}
+    return {**result, "user": public_user(updated)}
+
+
+@app.get("/api/billing/subscription")
+def billing_subscription(user=Depends(get_user)) -> dict:
+    with get_db() as conn:
+        subscription = billing.subscription_for(conn, user["id"])
+    return {"subscription": subscription, **subscription}
+
+
+@app.get("/api/billing/checkout/{checkout_id}")
+def billing_checkout(checkout_id: str, user=Depends(get_user)) -> dict:
+    with get_db() as conn:
+        checkout = billing.checkout_info(conn, user["id"], checkout_id)
+    return {"checkout": checkout, **checkout}
+
+
+@app.post("/api/billing/checkout/{checkout_id}/confirm")
+def billing_confirm(checkout_id: str, user=Depends(get_user)) -> dict:
+    with get_db() as conn:
+        result = billing.confirm_checkout(conn, user["id"], checkout_id)
+        updated = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+    return {**result, "user": public_user(updated)}
+
+
+@app.post("/api/billing/cancel")
+def billing_cancel(user=Depends(get_user)) -> dict:
+    with get_db() as conn:
+        subscription = billing.cancel(conn, user["id"])
+    return {"subscription": subscription, **subscription}
+
+
+@app.post("/api/billing/resume")
+def billing_resume(user=Depends(get_user)) -> dict:
+    with get_db() as conn:
+        subscription = billing.resume(conn, user["id"])
+    return {"subscription": subscription, **subscription}
+
+
+@app.post("/api/billing/webhook")
+async def billing_webhook(request: Request) -> dict:
+    payload = await request.body()
+    signature = (
+        request.headers.get("X-Billing-Signature")
+        or request.headers.get("X-Webhook-Signature")
+        or request.headers.get("X-Hub-Signature-256")
+        or request.headers.get("X-Signature")
+    )
+    event_id = (
+        request.headers.get("X-Billing-Event-Id")
+        or request.headers.get("X-Webhook-Id")
+        or request.headers.get("X-Event-Id")
+    )
+    with get_db() as conn:
+        return billing.handle_webhook(conn, payload, signature, event_id)
 
 
 def week_start() -> str:
