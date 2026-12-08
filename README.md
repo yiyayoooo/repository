@@ -4,7 +4,7 @@
 
 当前是 **v1.3 Web 演示版 + v1.4 实时语音 + v1.5 学习闭环 + v1.6 商业化**：账号硬化、PostgreSQL、内容后台、LLM 陪练、语音对话都已接入；Free 每日 1 节课 + 180 秒 AI 由服务端强制，付费走 mock 结账，订阅可在 `/account` 取消或恢复。`/voice` 的 ASR 默认走 Groq `whisper-large-v3-turbo`，TTS 按 `VOICE_TTS_*` 配置、未配置时用浏览器朗读；按 ASR / 对话 / TTS 分段记录延迟。`services/voice-agent` 提供 LiveKit 实时管线（VAD → Groq ASR → 陪练 → TTS），`/voice` 可直接进入实时房间，未配置或连接失败时自动回到录音上传。
 
-产品与架构规格在独立仓库 [`yiyayoooo/spec`](https://github.com/yiyayoooo/spec)，通过 git submodule 引用。
+产品与架构规格在独立仓库 [`yiyayoooo/spec`](https://github.com/yiyayoooo/spec)，通过 git submodule 引用。v1.4–v1.6 的波次、合并记录与自动化规则见 [`docs/delivery-roadmap.md`](docs/delivery-roadmap.md)。
 
 ## 目录
 
